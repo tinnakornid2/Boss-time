@@ -2059,6 +2059,7 @@ function getDashboardProps(req) {
         invasionLabel: settings.invasionLabel || 'L3',
         invasionColor: settings.invasionColor || '#facc15',
         announcement: settings.announcement || null,
+        sharedSounds: settings.sharedSounds || null,
         appDownloadUrl: settings.appDownloadUrl || null,
         resetTimeConfigs: db.getResetConfigs(),
         savedMaintenanceEndTime: db.getSavedMaintenanceEndTime() || null,
@@ -2423,6 +2424,7 @@ app.get('/poll', async (req, res) => {
         events: db.getEvents(),
         allEvents: db.getAllEvents(),
         announcement: settings.announcement || null,
+        sharedSounds: settings.sharedSounds || null,
         appDownloadUrl: settings.appDownloadUrl || null,
         appVersion: APP_VERSION,
         hideInvasionBosses: Boolean(settings.hideInvasionBosses),
@@ -2760,6 +2762,50 @@ app.put('/bosses/:id/color', requireAdmin, async (req, res) => {
     const color = req.body.color !== undefined ? (req.body.color ? String(req.body.color).trim() : null) : null;
     const updated = await db.updateBoss(id, { color });
     if (req.headers['x-inertia']) return respondInertiaOrRedirect(req, res, '/');
+    return res.json({ success: true, boss: updated });
+});
+
+// Shared sounds (owner's rule 2026-11-30): Admin picks one sound that every screen plays for
+// special (rift) bosses, announcements and the double-click alert. Normal and invasion bosses keep
+// each device's own Audio settings. null = the usual sound / the device's choice. Volume and mute
+// stay per device. Written only when Admin saves a different sound.
+const BOSS_ALERT_SOUNDS = ['alert', 'bell', 'flute', 'warHorn', 'levelUp', 'ratedRSuperstar',
+    'jokowi', 'virus', 'walls', 'shaq', 'hey', 'kaget', 'kontlo', 'kukuku', 'lawan', 'ultraman', 'kuntilanak'];
+const SHARED_SOUNDS = [...BOSS_ALERT_SOUNDS, 'pop2', 'justSpawned', 'call', 'notification'];
+const SHARED_SOUND_SLOTS = ['announcement', 'urgent', 'double_click'];
+
+// PUT /settings/shared-sounds -> { announcement?, urgent?, double_click? } (key | null each)
+app.put('/settings/shared-sounds', requireAdmin, async (req, res) => {
+    const current = db.getSettings().sharedSounds || {};
+    const next = {};
+    for (const slot of SHARED_SOUND_SLOTS) {
+        const raw = req.body[slot] !== undefined ? req.body[slot] : current[slot];
+        const sound = raw === null || raw === undefined || raw === '' ? null : String(raw);
+        if (sound !== null && !SHARED_SOUNDS.includes(sound)) {
+            return res.status(400).json({ success: false, message: `Unknown sound for ${slot}` });
+        }
+        next[slot] = sound;
+    }
+    const same = SHARED_SOUND_SLOTS.every(slot => (current[slot] || null) === next[slot]);
+    if (!same) await db.updateSettings({ sharedSounds: next }); // one settings key
+    return res.json({ success: true, sharedSounds: next });
+});
+
+// PUT /bosses/:id/sound -> { alert_sound: key | null }; special (rift) bosses only.
+app.put('/bosses/:id/sound', requireAdmin, async (req, res) => {
+    const id = Number(req.params.id);
+    const boss = db.getBoss(id);
+    if (!boss) return res.status(404).json({ success: false, message: 'Boss not found' });
+    if (boss.kind !== 'rift') {
+        return res.status(400).json({ success: false, message: 'Normal and invasion bosses use each device\'s own sound' });
+    }
+    const raw = req.body.alert_sound;
+    const sound = raw === null || raw === undefined || raw === '' ? null : String(raw);
+    if (sound !== null && !BOSS_ALERT_SOUNDS.includes(sound)) {
+        return res.status(400).json({ success: false, message: 'Unknown alert sound' });
+    }
+    if ((boss.alert_sound || null) === sound) return res.json({ success: true, boss }); // nothing changed: no write
+    const updated = await db.updateBoss(id, { alert_sound: sound });
     return res.json({ success: true, boss: updated });
 });
 

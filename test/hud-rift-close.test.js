@@ -11,41 +11,50 @@ function extract(name) {
     return script.slice(start, script.indexOf('\n}\n', start) + 2);
 }
 
-function renderHud(bosses, settings = {}) {
+function renderHud(bosses, settings = {}, lang = 'en') {
     const ctx = {
         Date, Number, String, Boolean, Math, Infinity,
-        state: { bosses, events: [], serverOffset: 0, focusMode: false, lang: 'en', showLocation: false, timeZoneOffset: 7,
+        state: { bosses, events: [], serverOffset: 0, focusMode: false, lang, showLocation: false, timeZoneOffset: 7,
             settings: { hideInvasionBosses: false, invasionLabel: 'A9', ...settings } },
         dom: { bossListContainer: { innerHTML: '' } },
         t: key => key,
         cacheBossColor() {},
         getCachedBossColor: () => null
     };
-    vm.runInNewContext(['hudAlertActive', 'getEffectiveColor', 'formatCountdown', 'formatSpawnClockTime', 'renderBossList']
+    vm.runInNewContext(['hudAlertActive', 'getEffectiveColor', 'riftPhaseLabel', 'formatCountdown', 'formatSpawnClockTime', 'renderBossList']
         .map(extract).join('\n') + '\nrenderBossList();', ctx);
     return ctx.dom.bossListContainer.innerHTML;
 }
 
 const card = (html, name) => html.slice(html.indexOf(`data-boss-name="${name}"`), html.indexOf(`data-boss-name="${name}"`) + 700);
 
-test('HUD: a Spawned rift counts down to its real close next to NOW, with the close time under it', () => {
+test('HUD: a rift at NOW counts each game phase on its own, in the language picked', () => {
     const n = Date.now();
-    const html = renderHud([{
+    const maluk = (start) => [{
         id: 9, name: 'Maluk', kind: 'rift', pinned_alive: true,
-        next_spawn: new Date(n - 30 * 60000).toISOString(),
-        rift_close_at: new Date(n + 36 * 60000 + 50000).toISOString()
-    }]);
-    const row = card(html, 'Maluk');
-    assert.match(row, /timer-now">NOW · 36m (4|5)\ds</);
-    const close = new Date(n + 36 * 60000 + 50000 + 7 * 3600000);
-    assert.ok(row.includes(`${String(close.getUTCHours()).padStart(2, '0')}:${String(close.getUTCMinutes()).padStart(2, '0')}`), 'close clock shown');
+        next_spawn: new Date(start - 5 * 60000).toISOString(),
+        rift_start_at: new Date(start).toISOString(),
+        rift_end_at: new Date(start + 60 * 60000).toISOString(),
+        rift_close_at: new Date(start + 61 * 60000).toISOString()
+    }];
+    // Lobby: 3 min 20 s until play starts.
+    assert.match(card(renderHud(maluk(n + 200000)), 'Maluk'), /timer-now">LOBBY · 03:(19|20)</);
+    assert.match(card(renderHud(maluk(n + 200000), {}, 'th'), 'Maluk'), /timer-now">ล็อบบี้ 03:(19|20)</);
+    // Play: 32 s left, like the game's เวลาที่เหลือ 00:00:32.
+    assert.match(card(renderHud(maluk(n - 60 * 60000 + 32000)), 'Maluk'), /timer-now">NOW · 00:00:3[12]</);
+    assert.match(card(renderHud(maluk(n - 60 * 60000 + 32000), {}, 'th'), 'Maluk'), /timer-now">เวลาที่เหลือ 00:00:3[12]</);
+    // Closing: 56 s until players are removed, like เวลารอสิ้นสุด 00:56.
+    assert.match(card(renderHud(maluk(n - 60 * 60000 - 4000)), 'Maluk'), /timer-now">CLOSING · 00:5[56]</);
+    assert.match(card(renderHud(maluk(n - 60 * 60000 - 4000), {}, 'th'), 'Maluk'), /timer-now">เวลารอสิ้นสุด 00:5[56]</);
+    // The close clock stays under the row.
+    const close = new Date(n - 60 * 60000 - 4000 + 61 * 60000 + 7 * 3600000);
+    assert.ok(card(renderHud(maluk(n - 60 * 60000 - 4000)), 'Maluk').includes(`${String(close.getUTCHours()).padStart(2, '0')}:${String(close.getUTCMinutes()).padStart(2, '0')}`), 'close clock shown');
 });
-
 test('HUD: other NOW rows (normal bosses, an unpinned rift) still read plain NOW', () => {
     const n = Date.now();
     const html = renderHud([
         { id: 1, name: 'Valefar', next_spawn: new Date(n - 60000).toISOString() },
-        { id: 9, name: 'Maluk', kind: 'rift', pinned_alive: false, next_spawn: new Date(n - 60000).toISOString(), rift_close_at: new Date(n + 3600000).toISOString() }
+        { id: 9, name: 'Maluk', kind: 'rift', pinned_alive: false, next_spawn: new Date(n - 60000).toISOString() }
     ]);
     assert.match(card(html, 'Valefar'), /timer-now">NOW</);
     assert.match(card(html, 'Maluk'), /timer-now">NOW</);

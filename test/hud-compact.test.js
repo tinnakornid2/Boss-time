@@ -12,8 +12,9 @@ const rule = selector => {
     return css.slice(start, css.indexOf('}', start));
 };
 
-test('Compact HUD rows: countdown and spawn time on one line', () => {
-    assert.match(rule('.boss-timer-stack'), /flex-direction: row/);
+test('HUD rows: countdown on top, real spawn time on its own line under it (owner\'s choice)', () => {
+    assert.match(rule('.boss-timer-stack'), /flex-direction: column/);
+    assert.match(rule('.boss-timer-stack'), /align-items: flex-end/);
     assert.match(rule('.boss-card'), /min-height: 0/);
 });
 

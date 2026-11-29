@@ -170,7 +170,7 @@ test('checkScheduledAlerts triggers showNotice for both bosses and events regard
 
     assert.match(alertsSource, /left:12px;bottom:12px;right:auto;top:auto/);
     assert.match(alertsSource, /Notification\.permission === 'granted'/);
-    assert.match(alertsSource, /playSound\(soundPath\(alertBeforeSoundKey\(\), '\/alert\.mp3'\)\)/);
+    assert.match(alertsSource, /playSound\(soundPath\(alertBeforeSoundKey\(item, kind\), '\/alert\.mp3'\)\)/);
 });
 test('Realtime alerts stack multiple toasts vertically with earlier boss floating upward', () => {
     const alertsSource = fs.readFileSync(
@@ -526,7 +526,7 @@ test('double-click pre-spawn sound has exactly one owner and plays once per live
     assert.ok(bundle.includes('return;const f=i==="ultraman"?"/ultraman.mp3":"/pop2.mp3";'));
 
     const block = alerts.slice(alerts.indexOf("event.type === 'boss_pre_spawn_started'"), alerts.indexOf("event.type === 'boss_pre_spawn_cleared'"));
-    assert.match(block, /playSound\(soundPath\(preSpawnSoundKey\(\)/);
+    assert.match(block, /playSound\(soundPath\(sharedSoundKey\('double_click'\) \|\| preSpawnSoundKey\(\)/);
     assert.doesNotMatch(block, /hasFocus|visibilityState|electronAPI/);
     assert.match(block, /setting\('muted', false\) !== true/);
     // Dedup by event id happens before any sound.
@@ -560,7 +560,7 @@ test('spawn and alert-before sounds have one owner and follow the Audio settings
     assert.match(scan, /const spawnKey = `spawn:\$\{kind\}:\$\{item\.id\}:\$\{item\.next_spawn\}`/);
     assert.match(scan, /if \(isFirstScan\) \{/);
 
-    const fn = (name) => alerts.match(new RegExp(`function ${name}\\(\\) \\{[\\s\\S]*?\\n    \\}`))[0];
+    const fn = (name) => alerts.match(new RegExp(`function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n    \\}`))[0];
     const list = alerts.match(/const ALERT_BEFORE_SOUNDS = \[[\s\S]*?\];/)[0];
     const store = new Map();
     const ctx = { localStorage: { getItem: key => (store.has(key) ? store.get(key) : null) } };

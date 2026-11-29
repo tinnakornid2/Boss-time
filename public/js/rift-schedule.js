@@ -119,6 +119,14 @@
         return s.prevStartAt;
     }
 
+    // Admin types the time the lobby opens (what the game shows); the stored anchor stays the start
+    // of play, lobby_min later. Null for an empty or bad time.
+    function openAtFromLobby(lobbyAt, rift) {
+        const ms = timeMs(lobbyAt);
+        if (ms === null) return null;
+        return new Date(ms + durations(rift).lobby_min * MINUTE).toISOString();
+    }
+
     function cleanDurations(rift) {
         const out = normalizeRift({ open_at: null }, rift);
         delete out.skip;
@@ -189,7 +197,7 @@
         return bosses.map(boss => projectRift(boss, nowMs));
     }
 
-    const api = { DEFAULTS, isRift, riftState, normalizeRift, projectRift, projectBosses, skipRun, confirmRun };
+    const api = { DEFAULTS, isRift, riftState, normalizeRift, projectRift, projectBosses, skipRun, confirmRun, openAtFromLobby };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     if (root) root.RiftSchedule = api;
 })(typeof window !== 'undefined' ? window : globalThis);

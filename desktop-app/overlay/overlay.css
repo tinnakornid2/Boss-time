@@ -792,13 +792,15 @@ body {
     pointer-events: none;
 }
 
+/* Countdown on top, real spawn time under it (owner's choice 2026-11-30: separate lines read
+   better than side by side). Tight line height keeps the row compact. */
 .boss-timer-stack {
     display: flex;
-    flex-direction: row;
-    align-items: baseline;
-    justify-content: flex-end;
-    gap: 0.45em;
-    line-height: 1.25;
+    flex-direction: column;
+    align-items: flex-end;
+    justify-content: center;
+    gap: 0;
+    line-height: 1.1;
 }
 
 /* Text opacity (HUD setting). Bosses at NOW or with an admin alert always stay solid. */

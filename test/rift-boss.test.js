@@ -315,11 +315,48 @@ test('rift rows show Spawned / Not spawned / Adjust time instead of the kill and
     assert.equal(rows.length, 5);
     assert.equal(flagged.length, rows.length);
     const panel = fs.readFileSync(path.join(__dirname, '../public/js/rift-panel.js'), 'utf8');
-    assert.match(panel, /root\.BossTrackerRift = \{ mark \}/);
+    assert.match(panel, /root\.BossTrackerRift = \{ mark, edit \}/);
     assert.match(panel, /rift_spawned: true/);
     assert.match(panel, /not_spawned: true/);
     // 4 buttons do not fit the 76px column: widen it only in tables that hold a rift row.
     assert.ok(panel.includes('table:has([data-rift-action]) col[style*="76px"]{width:104px!important}'));
+});
+
+test('⋮ Edit opens the rift dialog for a rift row and the Edit Boss dialog for every other boss', () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const vm = require('node:vm');
+    const dir = path.join(__dirname, '../public/build/assets');
+    const bundle = fs.readFileSync(path.join(dir, fs.readdirSync(dir).find(n => /^dashboard-.*\.js$/.test(n))), 'utf8');
+    const found = bundle.match(/Hp=M\.useCallback\((P=>\{if\(P&&P\.kind==="rift"&&window\.BossTrackerRift\?\.edit\)\{window\.BossTrackerRift\.edit\(P\);return\}Cp\(P\),Wc\(!0\)\}),\[\]\)/);
+    assert.ok(found, 'onEdit handler patched once');
+    const calls = [];
+    const ctx = {
+        window: { BossTrackerRift: { edit: (b) => calls.push(['rift', b.id]) } },
+        Cp: (b) => calls.push(['editBoss', b.id]),
+        Wc: (open) => calls.push(['open', open])
+    };
+    const onEdit = vm.runInNewContext(`(${found[1]})`, ctx);
+    onEdit({ id: 269, kind: 'rift' });
+    onEdit({ id: 7, name: 'Andras' });
+    assert.deepEqual(calls, [['rift', 269], ['editBoss', 7], ['open', true]]);
+    // Without the panel script the generic dialog still opens.
+    const fallback = vm.runInNewContext(`(${found[1]})`, { ...ctx, window: {} });
+    calls.length = 0;
+    fallback({ id: 269, kind: 'rift' });
+    assert.deepEqual(calls, [['editBoss', 269], ['open', true]]);
+});
+
+test('rift time fields take the time the lobby opens and the edit dialog keeps the run unless the time changes', () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const panel = fs.readFileSync(path.join(__dirname, '../public/js/rift-panel.js'), 'utf8');
+    assert.match(panel, /open_time: 'Lobby opens'/);
+    assert.match(panel, /open_time: 'เวลาเปิดล็อบบี้'/);
+    assert.match(panel, /RS\.openAtFromLobby\(lobby, rift\)/);
+    assert.match(panel, /value: toInput\(boss\.rift_lobby_at\)/);
+    assert.ok(!panel.includes('toInput(boss.rift_start_at)'), 'no field is pre-filled with the start of play');
+    assert.match(panel, /form\.elements\.open_at\.value !== lobbyShown/);
 });
 
 test('a Spawned rift row counts down to its real close next to NOW; other NOW rows are unchanged', () => {
@@ -328,17 +365,49 @@ test('a Spawned rift row counts down to its real close next to NOW; other NOW ro
     const vm = require('node:vm');
     const dir = path.join(__dirname, '../public/build/assets');
     const bundle = fs.readFileSync(path.join(dir, fs.readdirSync(dir).find(n => /^dashboard-.*\.js$/.test(n))), 'utf8');
-    const start = bundle.indexOf('function uc(');
-    const uc = vm.runInNewContext(`(${bundle.slice(start, bundle.indexOf('const hc=', start))})`, {});
+    const start = bundle.indexOf('function ucRift(');
+    const uc = vm.runInNewContext(`(()=>{${bundle.slice(start, bundle.indexOf('const hc=', start))};return uc})()`, {});
     const now = at('22:54') + 40 * 1000;
-    assert.equal(uc(at('23:31') + 32 * 1000, true, false, now, true).label, 'NOW · 36m 52s');
+    assert.equal(uc(at('23:31') + 32 * 1000, true, false, now, true).label, 'NOW · 00:36:52');
     assert.equal(uc(at('23:31') + 32 * 1000, true, false, now, true).overdue, true);
     assert.equal(uc(at('22:26'), true, false, now).label, 'NOW', 'a normal NOW row');
     assert.equal(uc(now - 1000, true, false, now, true).label, 'NOW', 'close passed: plain NOW until the next poll');
     // Only a pinned rift passes its close; both countdown rows re-target to it.
     assert.equal((bundle.match(/riftCloseMs:(\w+)\.kind==="rift"&&\1\.pinned_alive&&\1\.rift_close_at\?Date\.parse\(\1\.rift_close_at\):0,/g) || []).length, 5);
     assert.equal((bundle.match(/\}=e,u=e\.riftCloseMs\|\|riftBaseTargetMs,/g) || []).length, 2);
-    assert.equal((bundle.match(/c\.jsx\(ms,\{targetMs:u,untilClose:!!e\.riftCloseMs,/g) || []).length, 4);
+    assert.equal((bundle.match(/c\.jsx\(ms,\{targetMs:u,untilClose:e\.riftTimes\|\|!!e\.riftCloseMs,/g) || []).length, 4);
+});
+
+test('a rift at NOW counts each game phase on its own: lobby 5 min, play 60 min, closing 1 min', () => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const vm = require('node:vm');
+    const dir = path.join(__dirname, '../public/build/assets');
+    const bundle = fs.readFileSync(path.join(dir, fs.readdirSync(dir).find(n => /^dashboard-.*\.js$/.test(n))), 'utf8');
+    const start = bundle.indexOf('function ucRift(');
+    let lang = 'en';
+    const localStorage = { getItem: () => lang };
+    const uc = vm.runInNewContext(`(()=>{${bundle.slice(start, bundle.indexOf('const hc=', start))};return uc})()`, { O1: 5 * MIN, localStorage });
+    // Lobby opens 23:44, play 23:49-00:49, players removed 00:50.
+    const times = [at('23:49'), at('23:49') + 60 * MIN, at('23:49') + 61 * MIN];
+    const label = (ms) => uc(times[2], true, false, ms, times).label;
+    assert.equal(label(at('23:44')), 'LOBBY · 05:00');
+    assert.equal(label(at('23:48') + 59 * 1000), 'LOBBY · 00:01');
+    assert.equal(label(at('23:49')), 'NOW · 01:00:00');
+    assert.equal(label(at('23:49') + 1000), 'NOW · 00:59:59');
+    assert.equal(label(at('23:55')), 'NOW · 00:54:00');
+    assert.equal(label(at('23:49') + 60 * MIN), 'CLOSING · 01:00');
+    assert.equal(label(at('23:49') + 60 * MIN + 4 * 1000), 'CLOSING · 00:56');
+    assert.equal(label(at('23:49') + 61 * MIN), 'NOW', 'after the close: plain NOW until the next poll');
+    // Thai uses the game's own words and digits (as in the game: เวลาที่เหลือ 00:00:32, เวลารอสิ้นสุด 00:56).
+    lang = 'th';
+    assert.equal(label(at('23:44')), 'ล็อบบี้ 05:00');
+    assert.equal(label(at('23:49') + 60 * MIN - 32 * 1000), 'เวลาที่เหลือ 00:00:32');
+    assert.equal(label(at('23:49') + 60 * MIN + 4 * 1000), 'เวลารอสิ้นสุด 00:56');
+    lang = 'en';
+    assert.equal(uc(at('23:44'), false, false, at('23:30'), times).label, '14m 00s', 'not at NOW: the normal countdown to its target');
+    // Every row render passes the run's phase times.
+    assert.equal((bundle.match(/riftTimes:(\w+)\.kind==="rift"&&\1\.rift_start_at&&\1\.rift_end_at&&\1\.rift_close_at\?\[Date\.parse\(\1\.rift_start_at\),Date\.parse\(\1\.rift_end_at\),Date\.parse\(\1\.rift_close_at\)\]:0,/g) || []).length, 5);
 });
 
 test('a repeated Spawned does not write again (cost rule)', async () => {

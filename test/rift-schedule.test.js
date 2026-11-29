@@ -215,3 +215,52 @@ test('a cooldown shorter than one run never lets two runs overlap', () => {
     const second = riftState(rift, first.closeAt + 1000);
     assert.ok(second.lobbyAt >= first.closeAt);
 });
+
+test('Admin enters the lobby opening: 23:44 with lobby 5 / play 55 / closing 1 gives the game timeline', () => {
+    const { openAtFromLobby } = require('../public/js/rift-schedule');
+    const rift = { ...DEFAULTS, run_min: 55 };
+    const openAt = openAtFromLobby(iso(at('23:44', '29')), rift);
+    assert.equal(openAt, iso(at('23:49', '29')));
+    const s = riftState({ ...rift, open_at: openAt }, at('23:45', '29'));
+    assert.equal(s.phase, 'LOBBY');
+    assert.equal(s.lobbyAt, at('23:44', '29'));
+    assert.equal(s.endAt, at('00:44', '30'));
+    assert.equal(s.closeAt, at('00:45', '30'));
+    const next = riftState({ ...rift, open_at: openAt }, at('01:00', '30'));
+    // Owner's rule: the next start of play is six hours after the close; its lobby opens 5 min before.
+    assert.equal(next.startAt, at('06:45', '30'));
+    assert.equal(next.lobbyAt, at('06:40', '30'));
+});
+
+test('openAtFromLobby uses the lobby length it is given and refuses a bad time', () => {
+    const { openAtFromLobby } = require('../public/js/rift-schedule');
+    assert.equal(openAtFromLobby(iso(at('10:00')), { lobby_min: 0 }), iso(at('10:00')));
+    assert.equal(openAtFromLobby(iso(at('10:00')), {}), iso(at('10:05')));
+    assert.equal(openAtFromLobby('', DEFAULTS), null);
+    assert.equal(openAtFromLobby('not a time', DEFAULTS), null);
+});
+
+test('owner rule with the lobby time entered: Not spawned or no press adds no lobby/play/closing, next lobby = this lobby + 6 h', () => {
+    const { openAtFromLobby, skipRun } = require('../public/js/rift-schedule');
+    const rift = { ...DEFAULTS }; // lobby 5, play 60, closing 1, wait 360
+    // An entered lobby time counts as spawned: 06:40 lobby, 06:45 play, 07:45 end, 07:46 kick-out,
+    // so the next run's lobby opens 13:41 (play 13:46).
+    const anchored = { ...rift, open_at: openAtFromLobby(iso(at('06:40', '30')), rift) };
+    const next = riftState(anchored, at('07:50', '30'));
+    assert.equal(next.lobbyAt, at('13:41', '30'));
+    assert.equal(next.startAt, at('13:46', '30'));
+    // That 13:41 run gets no press: the one after opens its lobby exactly 6 h later, 19:41.
+    assert.equal(riftState(anchored, at('15:00', '30')).lobbyAt, at('19:41', '30'));
+    // ❌ pressed during that run: the same 19:41, nothing added for lobby, play or closing.
+    const skipped = skipRun(anchored, at('13:50', '30'));
+    assert.equal(riftState(skipped, at('13:51', '30')).lobbyAt, at('19:41', '30'));
+});
+
+test('the close time entered is the moment players are removed from the dungeon', () => {
+    const rift = { ...DEFAULTS, close_at: iso(at('07:46', '30')) };
+    const s = riftState(rift, at('07:00', '30'));
+    assert.equal(s.closeAt, at('07:46', '30'));
+    assert.equal(s.endAt, at('07:45', '30'));
+    assert.equal(s.startAt, at('06:45', '30'));
+    assert.equal(s.lobbyAt, at('06:40', '30'));
+});

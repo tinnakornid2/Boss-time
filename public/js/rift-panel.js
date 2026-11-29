@@ -14,8 +14,14 @@
         en: {
             title: 'Rift dungeons', add: 'Add rift boss', name: 'Boss name',
             location: 'Rift name', chance: 'Chance %', lobby: 'Lobby (min)', run: 'Play (min)', closing: 'Closing (min)',
-            cooldown: 'Wait after close (min)', create: 'Add', save: 'Save', open_time: 'Open (start of play)',
-            close_time: 'Real close', time_hint: 'Enter one time; the other is worked out. If you enter both, the close time is used.',
+            cooldown: 'Wait after close (min)', create: 'Add', save: 'Save', open_time: 'Lobby opens',
+            close_time: 'Close (players removed)', time_hint: 'Enter the time the lobby opens, as shown in the game, or the time players are removed from the dungeon. If you enter both, the close time is used.',
+            sound: 'Alert sound for this boss (every screen)', sound_default: 'Each device\'s own choice (default)', play: 'Play sound',
+            sound_hint: 'Everyone hears this before the rift opens. Each device can still change volume or mute.',
+            shared_title: 'Sounds everyone hears', shared_hint: 'Every screen plays these. Normal and invasion bosses keep each device\'s own sound. Volume and mute stay per device.',
+            shared_announcement: 'Announcement', shared_urgent: 'Urgent announcement', shared_double_click: 'Double-click alert',
+            shared_announcement_default: 'Usual sound (Notification)', shared_urgent_default: 'Usual sound (Call)', shared_double_click_default: 'Each device\'s own choice',
+            edit_title: '✏️ Edit rift', edit_time_hint: 'Lobby opens: change it only to move the timer. Left as it is, the current run stays.',
             set_time: 'Save time', unset: 'Unset', none: 'No rift bosses yet.', loading: 'Loading…', failed: 'Could not load. Try again.',
             saved: 'Saved', error: 'Not saved', unset_confirm: 'Unset {name}? Its timer stops on every screen.',
             phase_LOBBY: 'Lobby', phase_OPEN: 'Open', phase_CLOSING: 'Closing', phase_CLOSED: 'Closed', phase_null: 'Unset',
@@ -28,8 +34,14 @@
         th: {
             title: 'ดันเจี้ยนริฟท์', add: 'เพิ่มบอสริฟท์', name: 'ชื่อบอส',
             location: 'ชื่อริฟท์', chance: 'โอกาส %', lobby: 'ล็อบบี้ (นาที)', run: 'เวลาเล่น (นาที)', closing: 'ปิดตัว (นาที)',
-            cooldown: 'รอหลังปิด (นาที)', create: 'เพิ่ม', save: 'บันทึก', open_time: 'เวลาเปิด (เริ่มเล่น)',
-            close_time: 'เวลาปิดจริง', time_hint: 'ใส่เวลาเดียวพอ อีกเวลาคำนวณให้ ถ้าใส่ทั้งสองจะใช้เวลาปิด',
+            cooldown: 'รอหลังปิด (นาที)', create: 'เพิ่ม', save: 'บันทึก', open_time: 'เวลาเปิดล็อบบี้',
+            close_time: 'เวลาปิด (ตัวละครออกจากดัน)', time_hint: 'ใส่เวลาที่ล็อบบี้เปิดตามในเกม หรือเวลาที่ตัวละครถูกส่งออกจากดัน ใส่อย่างเดียวพอ ถ้าใส่ทั้งสองจะใช้เวลาปิด',
+            sound: 'เสียงเตือนบอสตัวนี้ (ทุกหน้าจอ)', sound_default: 'ตามที่แต่ละเครื่องเลือก (ค่าเริ่มต้น)', play: 'ฟังเสียง',
+            sound_hint: 'ทุกคนได้ยินเสียงนี้ก่อนริฟท์เปิด แต่ละเครื่องยังปรับระดับเสียงหรือปิดเสียงได้เอง',
+            shared_title: 'เสียงที่ทุกคนได้ยินเหมือนกัน', shared_hint: 'ทุกหน้าจอเล่นเสียงนี้ ส่วนบอสปกติและบอสอินเวชั่นใช้เสียงของแต่ละเครื่อง ระดับเสียงและการปิดเสียงยังเป็นของแต่ละเครื่อง',
+            shared_announcement: 'ประกาศ', shared_urgent: 'ประกาศด่วน', shared_double_click: 'ดับเบิลคลิกแจ้งเตือน',
+            shared_announcement_default: 'เสียงปกติ (Notification)', shared_urgent_default: 'เสียงปกติ (Call)', shared_double_click_default: 'ตามที่แต่ละเครื่องเลือก',
+            edit_title: '✏️ แก้ไขริฟท์', edit_time_hint: 'เวลาเปิดล็อบบี้: แก้เฉพาะเมื่อต้องการเลื่อนเวลา ถ้าไม่แก้ รอบปัจจุบันคงเดิม',
             set_time: 'บันทึกเวลา', unset: 'Unset', none: 'ยังไม่มีบอสริฟท์', loading: 'กำลังโหลด…', failed: 'โหลดไม่สำเร็จ ลองใหม่',
             saved: 'บันทึกแล้ว', error: 'บันทึกไม่สำเร็จ', unset_confirm: 'Unset {name}? ตัวจับเวลาจะหยุดทุกหน้าจอ',
             phase_LOBBY: 'ล็อบบี้', phase_OPEN: 'เปิดอยู่', phase_CLOSING: 'กำลังปิด', phase_CLOSED: 'ปิดอยู่', phase_null: 'Unset',
@@ -72,6 +84,7 @@
     let bosses = [];
     let status = '';
     let openEdit = new Set();
+    let sharedSounds = {};
     const openTime = new Set();
 
     async function api(method, url, body) {
@@ -94,6 +107,7 @@
             const json = await res.json();
             if (!res.ok || json.notReady) throw new Error('not ready');
             bosses = (json.bosses || []).filter(RS.isRift);
+            if (json.sharedSounds !== undefined) sharedSounds = json.sharedSounds || {};
             status = '';
         } catch (_) {
             status = tr('failed');
@@ -128,6 +142,30 @@
         const out = {};
         for (const key of Object.keys(RS.DEFAULTS)) out[key] = Number(form.elements[key].value);
         return out;
+    }
+
+    // The open field holds the time the lobby opens (what the game shows); the server stores the
+    // start of play, lobby_min later. A close time wins when both are filled. Null when both are empty.
+    function timesFromForm(form, rift) {
+        const close = fromInput(form.elements.close_at && form.elements.close_at.value);
+        if (close) return { close_at: close };
+        const lobby = fromInput(form.elements.open_at && form.elements.open_at.value);
+        const open = lobby ? RS.openAtFromLobby(lobby, rift) : null;
+        return open ? { open_at: open } : null;
+    }
+
+    // Per-boss alert sound (same list and labels as the Edit Boss dialog, realtime-alerts.js).
+    // '' = each device's own choice. Saved with PUT /bosses/:id/sound only when it changed.
+    function soundField(current) {
+        const sounds = root.BossTrackerAlertSounds;
+        if (!sounds) return null;
+        const select = h('select', { name: 'alert_sound', class: 'rp-select' },
+            h('option', { value: '' }, tr('sound_default')),
+            sounds.keys.map(k => h('option', { value: k, selected: k === current }, sounds.labels[k] || k)));
+        return h('div', { class: 'rp-sound' }, `🔔 ${tr('sound')}`,
+            h('div', { class: 'rp-grid' }, select,
+                h('button', { type: 'button', class: 'rp-btn', 'aria-label': tr('play'), 'data-unified-tooltip': tr('play'), onclick: () => sounds.preview(select.value || 'alert') }, '▶')),
+            h('span', { class: 'rp-note' }, tr('sound_hint')));
     }
 
     // Font color: same presets as the Edit Boss dialog (realtime-alerts.js) plus the native picker.
@@ -189,14 +227,12 @@
         const rift = boss.rift || {};
         const timeForm = h('form', { class: 'rp-grid', onsubmit: (e) => {
             e.preventDefault();
-            const open = fromInput(timeForm.elements.open_at.value);
-            const close = fromInput(timeForm.elements.close_at.value);
-            if (!open && !close) return;
-            const times = close ? { close_at: close } : { open_at: open }; // close wins
+            const times = timesFromForm(timeForm, rift);
+            if (!times) return;
             openTime.delete(boss.id);
             run(() => api('PUT', `/bosses/${boss.id}`, { rift: times }));
         } },
-        h('label', { class: 'rp-field' }, tr('open_time'), h('input', { type: 'datetime-local', name: 'open_at', value: toInput(boss.rift_start_at) })),
+        h('label', { class: 'rp-field' }, tr('open_time'), h('input', { type: 'datetime-local', name: 'open_at', value: toInput(boss.rift_lobby_at) })),
         h('label', { class: 'rp-field' }, tr('close_time'), h('input', { type: 'datetime-local', name: 'close_at', value: '' })),
         h('button', { type: 'submit', class: 'rp-btn rp-primary' }, tr('set_time')));
 
@@ -254,6 +290,60 @@
             addForm()));
     }
 
+    // Shared sounds (Admin only), shown at the end of Settings → Audio in #shared-sounds-mount
+    // (scripts/patch-dashboard-shared-sounds-tab.js): one sound every screen plays for
+    // announcements, urgent announcements and the double-click alert. '' = the usual sound / each
+    // device's choice. One PUT /settings/shared-sounds on Save; the server skips an unchanged write.
+    let soundsMount = null;
+    let soundsStatus = '';
+
+    async function loadSharedSounds() {
+        try {
+            const res = await fetch('/poll', { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+            const json = await res.json();
+            if (!res.ok || json.notReady) throw new Error('not ready');
+            if (json.sharedSounds !== undefined) sharedSounds = json.sharedSounds || {};
+        } catch (_) {
+            soundsStatus = tr('failed');
+        }
+        renderSharedSounds();
+    }
+
+    function renderSharedSounds() {
+        if (!soundsMount || !soundsMount.isConnected) return;
+        soundsMount.replaceChildren(h('div', { id: 'shared-sounds-panel' },
+            soundsStatus ? h('p', { class: 'rp-status', role: 'status' }, soundsStatus) : null,
+            sharedSoundsCard()));
+    }
+
+    function sharedSoundsCard() {
+        const sounds = root.BossTrackerAlertSounds;
+        if (!sounds) return null;
+        const keys = sounds.sharedKeys || sounds.keys;
+        const row = (slot) => {
+            const select = h('select', { name: slot, class: 'rp-select' },
+                h('option', { value: '' }, tr(`shared_${slot}_default`)),
+                keys.map(k => h('option', { value: k, selected: k === (sharedSounds[slot] || '') }, sounds.labels[k] || k)));
+            return h('div', { class: 'rp-sound' }, tr(`shared_${slot}`),
+                h('div', { class: 'rp-grid' }, select,
+                    h('button', { type: 'button', class: 'rp-btn', 'aria-label': tr('play'), 'data-unified-tooltip': tr('play'), onclick: () => select.value && sounds.preview(select.value) }, '▶')));
+        };
+        const form = h('form', { class: 'rp-card', onsubmit: (e) => {
+            e.preventDefault();
+            const body = {};
+            for (const slot of ['announcement', 'urgent', 'double_click']) body[slot] = form.elements[slot].value || null;
+            api('PUT', '/settings/shared-sounds', body)
+                .then(json => { sharedSounds = json.sharedSounds || body; soundsStatus = tr('saved'); })
+                .catch(err => { soundsStatus = `${tr('error')}: ${err.message}`; })
+                .then(renderSharedSounds);
+        } },
+        h('h3', null, `🔔 ${tr('shared_title')}`),
+        h('p', { class: 'rp-note' }, tr('shared_hint')),
+        row('announcement'), row('urgent'), row('double_click'),
+        h('button', { type: 'submit', class: 'rp-btn rp-primary' }, tr('save')));
+        return form;
+    }
+
     function injectStyles() {
         if (document.getElementById('rift-panel-style')) return;
         const style = document.createElement('style');
@@ -267,6 +357,8 @@
             #rift-panel .rp-grid{display:flex;flex-wrap:wrap;gap:6px;align-items:flex-end}
             #rift-panel .rp-field{display:flex;flex-direction:column;gap:2px;font-size:10px;color:#a1a1aa;flex:1 1 120px;min-width:0}
             #rift-panel input:not([type=color]):not([type=hidden]){background:#18181b;color:#f4f4f5;border:1px solid #3f3f46;border-radius:6px;padding:5px 7px;font:12px system-ui;min-width:0;color-scheme:dark}
+            #rift-panel .rp-sound{display:flex;flex-direction:column;gap:4px;font-size:10px;color:#a1a1aa}
+            #rift-panel select.rp-select{flex:1 1 140px;min-width:0;background:#18181b;color:#f4f4f5;border:1px solid #3f3f46;border-radius:6px;padding:5px 7px;font:12px system-ui;color-scheme:dark}
             #rift-panel .rp-btn{padding:6px 10px;border-radius:8px;border:1px solid #3f3f46;background:#18181b;color:#f4f4f5;font:600 11px system-ui;cursor:pointer;align-self:flex-start}
             #rift-panel .rp-primary{background:#7c3aed;border-color:#7c3aed;color:#fff}
             #rift-panel .rp-danger{color:#fca5a5;border-color:#7f1d1d}
@@ -289,13 +381,13 @@
             #rift-panel .rp-swatch{width:18px;height:18px;border-radius:50%;border:1px solid rgba(255,255,255,.35);padding:0;cursor:pointer}
             #rift-panel .rp-swatch[aria-pressed=true]{outline:2px solid #fff;outline-offset:1px}
             #rift-panel .rp-custom{width:26px;height:20px;padding:0;border:1px solid #3f3f46;border-radius:5px;background:none;cursor:pointer}
-            #rift-panel.rp-dialog{background:#101012;border:1px solid #3f3f46;border-radius:14px;width:min(440px,100%);box-sizing:border-box}
+            #rift-panel.rp-dialog{background:#101012;border:1px solid #3f3f46;border-radius:14px;width:min(440px,100%);box-sizing:border-box;margin:auto}
             [data-rift-action]{padding:3px!important;font-size:12px!important;line-height:1!important}
             /* Rift rows have ✅ ❌ 🕒 ⋮ (4 buttons): widen the 76px action column, only in tables that hold a rift row. */
             table:has([data-rift-action]) col[style*="76px"]{width:104px!important}
             tr[data-rift-phase]{box-shadow:inset 3px 0 0 #7c3aed}
             tr[data-rift-phase="OPEN"],tr[data-rift-phase="CLOSING"]{box-shadow:inset 3px 0 0 #22c55e}
-        `;
+        `.replace(/#rift-panel/g, ':is(#rift-panel,#shared-sounds-panel)'); // same look in Settings → Audio
         document.head.appendChild(style);
     }
 
@@ -320,28 +412,91 @@
         }
     }
 
-    function adjustDialog(id) {
+    // A row button only knows the boss id: read the projected boss from /poll (server memory, no
+    // Firebase read) when a dialog opens. Nothing is fetched on a timer.
+    async function findBoss(id) {
+        try {
+            const res = await fetch('/poll', { credentials: 'same-origin', headers: { Accept: 'application/json' } });
+            const json = await res.json();
+            return (json.bosses || []).find(b => String(b.id) === String(id) && RS.isRift(b)) || null;
+        } catch (_) { return null; }
+    }
+
+    function dialog(form) {
         const old = document.getElementById('rift-time-dialog');
         if (old) old.remove();
-        const close = () => overlay.remove();
+        const overlay = h('div', { id: 'rift-time-dialog', role: 'dialog', 'aria-modal': 'true', style: 'position:fixed;inset:0;z-index:100002;background:rgba(0,0,0,.6);display:flex;padding:16px;overflow-y:auto', onclick: (e) => { if (e.target === overlay) overlay.remove(); } }, form);
+        document.body.appendChild(overlay);
+        return () => overlay.remove();
+    }
+
+    function adjustDialog(boss) {
+        let close = () => {};
         const form = h('form', { id: 'rift-panel', class: 'rp-dialog', onsubmit: (e) => {
             e.preventDefault();
-            const open = fromInput(form.elements.open_at.value);
-            const closeAt = fromInput(form.elements.close_at.value);
-            if (!open && !closeAt) return;
+            const times = timesFromForm(form, boss.rift);
+            if (!times) return;
             close();
-            send(id, { rift: closeAt ? { close_at: closeAt } : { open_at: open } }); // close wins
+            send(boss.id, { rift: times });
         } },
         h('h2', null, tr('adjust_title')),
         h('div', { class: 'rp-grid' },
-            h('label', { class: 'rp-field' }, tr('open_time'), h('input', { type: 'datetime-local', name: 'open_at' })),
+            h('label', { class: 'rp-field' }, tr('open_time'), h('input', { type: 'datetime-local', name: 'open_at', value: toInput(boss.rift_lobby_at) })),
             h('label', { class: 'rp-field' }, tr('close_time'), h('input', { type: 'datetime-local', name: 'close_at' }))),
         h('p', { class: 'rp-note' }, tr('time_hint')),
         h('div', { class: 'rp-grid' },
             h('button', { type: 'submit', class: 'rp-btn rp-primary' }, tr('set_time')),
-            h('button', { type: 'button', class: 'rp-btn', onclick: close }, tr('cancel'))));
-        const overlay = h('div', { id: 'rift-time-dialog', role: 'dialog', 'aria-modal': 'true', style: 'position:fixed;inset:0;z-index:100002;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:16px', onclick: (e) => { if (e.target === overlay) close(); } }, form);
-        document.body.appendChild(overlay);
+            h('button', { type: 'button', class: 'rp-btn', onclick: () => close() }, tr('cancel'))));
+        close = dialog(form);
+    }
+
+    // ⋮ → Edit on a rift row (scripts/patch-dashboard-rift-edit.js) opens this instead of the
+    // generic Edit Boss dialog, which has no rift fields. One PUT on Save.
+    function editDialog(boss) {
+        let close = () => {};
+        const rift = boss.rift || {};
+        const lobbyShown = toInput(boss.rift_lobby_at);
+        const form = h('form', { id: 'rift-panel', class: 'rp-dialog', onsubmit: (e) => {
+            e.preventDefault();
+            const durations = readDurations(form);
+            const body = {
+                name: form.elements.name.value,
+                location: form.elements.location.value,
+                chance_of_appearing: form.elements.chance.value,
+                color: form.elements.color.value || null,
+                rift: durations
+            };
+            // Only a changed time moves the timer; otherwise the run (and a ✅ Spawned) stays.
+            if (form.elements.open_at.value && form.elements.open_at.value !== lobbyShown) {
+                const open = RS.openAtFromLobby(fromInput(form.elements.open_at.value), durations);
+                if (open) body.rift = { ...durations, open_at: open };
+            }
+            close();
+            const sound = form.elements.alert_sound ? (form.elements.alert_sound.value || null) : undefined;
+            const soundChanged = sound !== undefined && sound !== (boss.alert_sound || null);
+            send(boss.id, body).then(() => soundChanged ? api('PUT', `/bosses/${boss.id}/sound`, { alert_sound: sound }).catch(e => toast(`${tr('error')}: ${e.message}`, false)) : null);
+        } },
+        h('h2', null, tr('edit_title')),
+        h('div', { class: 'rp-grid' },
+            h('label', { class: 'rp-field' }, tr('name'), h('input', { name: 'name', required: true, maxlength: '100', value: boss.name || '' })),
+            h('label', { class: 'rp-field' }, tr('location'), h('input', { name: 'location', maxlength: '100', value: boss.location || '' })),
+            h('label', { class: 'rp-field' }, tr('chance'), h('input', { name: 'chance', type: 'number', min: '0', max: '100', value: boss.chance_of_appearing || '' }))),
+        h('div', { class: 'rp-grid' },
+            h('label', { class: 'rp-field' }, tr('open_time'), h('input', { type: 'datetime-local', name: 'open_at', value: lobbyShown }))),
+        h('p', { class: 'rp-note' }, tr('edit_time_hint')),
+        durationFields(rift),
+        soundField(boss.alert_sound),
+        colorField(boss.color),
+        h('div', { class: 'rp-grid' },
+            h('button', { type: 'submit', class: 'rp-btn rp-primary' }, tr('save')),
+            h('button', { type: 'button', class: 'rp-btn', onclick: () => close() }, tr('cancel'))));
+        close = dialog(form);
+    }
+
+    async function withBoss(bossOrId, open) {
+        const boss = bossOrId && typeof bossOrId === 'object' && bossOrId.rift ? bossOrId : await findBoss(bossOrId && typeof bossOrId === 'object' ? bossOrId.id : bossOrId);
+        if (!boss) return toast(tr('failed'), false);
+        open(boss);
     }
 
     function mark(id, action) {
@@ -351,17 +506,29 @@
             if (!root.confirm(tr('row_not_spawned_confirm'))) return;
             return send(id, { not_spawned: true });
         }
-        if (action === 'adjust') return adjustDialog(id);
+        if (action === 'adjust') return withBoss(id, adjustDialog);
     }
 
-    root.BossTrackerRift = { mark };
+    function edit(bossOrId) {
+        if (!isAdminPage()) return;
+        return withBoss(bossOrId, editDialog);
+    }
 
-    // The Rift tab mounts and unmounts its empty div as the Admin switches tabs.
+    root.BossTrackerRift = { mark, edit };
+
+    // The Rift and Audio tabs mount and unmount their empty divs as the Admin switches tabs.
     function checkMount() {
         const el = document.getElementById('rift-settings-mount');
-        if (el === mount) return;
-        mount = el;
-        if (mount && isAdminPage()) load();
+        if (el !== mount) {
+            mount = el;
+            if (mount && isAdminPage()) load();
+        }
+        const sounds = document.getElementById('shared-sounds-mount');
+        if (sounds !== soundsMount) {
+            soundsMount = sounds;
+            soundsStatus = '';
+            if (soundsMount && isAdminPage()) loadSharedSounds();
+        }
     }
 
     function start() {

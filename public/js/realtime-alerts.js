@@ -53,7 +53,7 @@
         }, 3100);
     }
     const SOUND_FILES = {
-        alert: '/alert.mp3', bell: '/bell.mp3', flute: '/flute.mp3', guitar: '/guitar.mp3',
+        alert: '/alert.mp3', bell: '/bell.mp3', flute: '/flute.mp3',
         warHorn: '/warHorn.mp3', levelUp: '/game.wav', ratedRSuperstar: '/rated-r.mp3',
         jokowi: '/jokowi.mp3', virus: '/virus.mp3', walls: '/walls.mp3', shaq: '/shaq.mp3',
         hey: '/hey.mp3', kaget: '/kaget.mp3', kontlo: '/kontlo.mp3', kukuku: '/kukuku.mp3',
@@ -99,7 +99,7 @@
 
     // Same choices and defaults as the dashboard's Audio settings panel, so
     // every screen plays exactly what that panel shows.
-    const ALERT_BEFORE_SOUNDS = ['alert', 'bell', 'flute', 'guitar', 'warHorn', 'levelUp', 'ratedRSuperstar',
+    const ALERT_BEFORE_SOUNDS = ['alert', 'bell', 'flute', 'warHorn', 'levelUp', 'ratedRSuperstar',
         'jokowi', 'virus', 'walls', 'shaq', 'hey', 'kaget', 'kontlo', 'kukuku', 'lawan', 'ultraman', 'kuntilanak'];
 
     function preSpawnSoundKey() {
@@ -114,15 +114,35 @@
         return raw === 'true' ? 'default' : 'off';
     }
 
-    function alertBeforeSoundKey() {
+    // A special (rift) boss's own sound, set by Admin, wins over this device's choice. Normal and
+    // invasion bosses always use the device's choice (owner's rule).
+    function alertBeforeSoundKey(item, kind) {
+        if (kind === 'boss' && item && item.kind === 'rift' && ALERT_BEFORE_SOUNDS.includes(item.alert_sound)) return item.alert_sound;
         const raw = localStorage.getItem('dashboard.alertSound');
         return ALERT_BEFORE_SOUNDS.includes(raw) ? raw : 'alert';
     }
 
     function soundPath(key, fallback) {
         if (!key || key === 'off') return null;
+        if (key === 'call') return '/call.mp3';
         return SOUND_FILES[key] || (String(key).startsWith('/') ? key : fallback);
     }
+
+    // Shared sounds set by Admin (settings.sharedSounds, from the page props and /poll): every
+    // screen plays the same sound for announcements, urgent announcements and the double-click
+    // alert. Null = the usual sound / this device's choice. Volume and mute stay per device.
+    const SHARED_SOUND_KEYS = [...ALERT_BEFORE_SOUNDS, 'pop2', 'justSpawned', 'call', 'notification'];
+    function sharedSoundKey(slot) {
+        const key = state.sharedSounds && state.sharedSounds[slot];
+        return SHARED_SOUND_KEYS.includes(key) ? key : null;
+    }
+    window.BossTrackerSharedSounds = {
+        // Used by the dashboard's announcement player (scripts/patch-dashboard-shared-sounds.js).
+        announcement: (urgent) => {
+            const key = sharedSoundKey(urgent ? 'urgent' : 'announcement');
+            return key ? soundPath(key, null) : null;
+        }
+    };
 
     const I18N = {
         en: {
@@ -1596,7 +1616,7 @@ function ensureDownloadAppButton() {
                 // desktop app, and React replayed it whenever a poll briefly dropped
                 // pre_spawned. This path plays once per live event id.
                 if (setting('muted', false) !== true) {
-                    playSound(soundPath(preSpawnSoundKey(), '/ultraman.mp3'));
+                    playSound(soundPath(sharedSoundKey('double_click') || preSpawnSoundKey(), '/ultraman.mp3'));
                 }
                 const boss = state.bosses.get(Number(event.bossId));
                 const alertInfo = getItemAlertDisplay(boss || { name: event.bossName, id: event.bossId }, 'boss');
@@ -1628,6 +1648,7 @@ function ensureDownloadAppButton() {
 
     function processPollData(data) {
         if (Number.isFinite(Number(data.serverTime))) state.serverOffset = Number(data.serverTime) - Date.now();
+        if (data.sharedSounds !== undefined) state.sharedSounds = data.sharedSounds;
 
         // Auto-update check: detect when a new version is deployed or force reload is triggered
         if (data.appVersion) {
@@ -1859,6 +1880,7 @@ function ensureDownloadAppButton() {
         try {
             const page = JSON.parse(root.getAttribute('data-page') || '{}');
             state.isAdmin = page.props?.auth?.user?.role === 'admin';
+            if (page.props && page.props.sharedSounds !== undefined) state.sharedSounds = page.props.sharedSounds;
             state.highestDataRevision = Number(page.props?.dataRevision) || 0;
             if (Number.isFinite(Number(page.props?.serverTime))) {
                 state.serverOffset = Number(page.props.serverTime) - Date.now();
@@ -2509,6 +2531,16 @@ function ensureDownloadAppButton() {
         form.addEventListener('submit', triggerSaveColor, { capture: true });
     }
 
+    // Sound names for the Admin pickers (rift dialog and shared sounds in rift-panel.js); the same
+    // labels as the dashboard Audio panel.
+    const ALERT_SOUND_LABELS = {
+        alert: 'Alert', bell: 'Bell', flute: 'Flute', warHorn: 'War Horn', levelUp: 'Level Up',
+        ratedRSuperstar: 'Rated R Superstar', jokowi: 'Jokowi', virus: 'Virus', walls: 'Walls', shaq: 'Shaq', hey: 'Hey',
+        kaget: 'Kaget', kontlo: 'Kontlo', kukuku: 'Kukuku', lawan: 'Lawan', ultraman: 'Ultraman', kuntilanak: 'Kuntilanak',
+        pop2: 'Pop', justSpawned: 'Just spawned', call: 'Call', notification: 'Notification'
+    };
+    window.BossTrackerAlertSounds = { keys: ALERT_BEFORE_SOUNDS.slice(), sharedKeys: SHARED_SOUND_KEYS.slice(), labels: ALERT_SOUND_LABELS, preview: (key) => playSound(soundPath(key, '/alert.mp3')) };
+
     function attachEventColorPickerToDialog() {
         const dialog = document.querySelector('[role="dialog"]');
         if (!dialog) return;
@@ -3043,7 +3075,7 @@ function ensureDownloadAppButton() {
             // dashboard's copies are disabled by scripts/patch-dashboard-alert-audio.js.
             if (diff > 0 && diff <= threshold && !state.alerted.has(preKey)) {
                 state.alerted.add(preKey);
-                playSound(soundPath(alertBeforeSoundKey(), '/alert.mp3'));
+                playSound(soundPath(alertBeforeSoundKey(item, kind), '/alert.mp3'));
                 const minLeft = Math.max(1, Math.ceil(diff / 60000));
                 const alertInfo = getItemAlertDisplay(item, kind);
                 showNotice(

@@ -7,7 +7,6 @@ const SOUND_FILES = {
     alert: 'sounds/alert.mp3',
     bell: 'sounds/bell.mp3',
     flute: 'sounds/flute.mp3',
-    guitar: 'sounds/guitar.mp3',
     warHorn: 'sounds/warHorn.mp3',
     levelUp: 'sounds/game.wav',
     justSpawned: 'sounds/just-spawned.mp3',

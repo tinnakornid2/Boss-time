@@ -96,7 +96,7 @@ test('the realtime bridge is the single owner of boss alert audio on every page 
     // bridge must not step aside for a focused or visible page any more.
     assert.doesNotMatch(alerts, /handledByDashboard|isCoveredOrBlurred/);
     assert.doesNotMatch(alerts, /if \(document\.visibilityState !== 'visible' \|\| !document\.hasFocus\(\) \|\| window\.electronAPI\) \{/);
-    assert.match(alerts, /playSound\(soundPath\(preSpawnSoundKey\(\), '\/ultraman\.mp3'\)\)/);
-    assert.match(alerts, /playSound\(soundPath\(alertBeforeSoundKey\(\), '\/alert\.mp3'\)\)/);
+    assert.match(alerts, /playSound\(soundPath\(sharedSoundKey\('double_click'\) \|\| preSpawnSoundKey\(\), '\/ultraman\.mp3'\)\)/);
+    assert.match(alerts, /playSound\(soundPath\(alertBeforeSoundKey\(item, kind\), '\/alert\.mp3'\)\)/);
     assert.match(alerts, /const selected = justSpawnedSoundKey\(\);/);
 });

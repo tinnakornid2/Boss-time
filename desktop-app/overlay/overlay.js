@@ -1184,6 +1184,25 @@ function getEffectiveColor(item, isInv) {
     return '#ffffff';
 }
 
+// Rift at NOW: each game phase counts on its own, in the language picked (same labels as the
+// dashboard, scripts/patch-dashboard-rift-phase.js). Thai uses the game's words. Null when the
+// item is not a rift with phase times, or every phase has passed (plain NOW until the next poll).
+function riftPhaseLabel(item, now, lang) {
+    if (!item || item.kind !== 'rift' || !item.rift_start_at || !item.rift_end_at || !item.rift_close_at) return null;
+    const start = Date.parse(item.rift_start_at);
+    const end = Date.parse(item.rift_end_at);
+    const close = Date.parse(item.rift_close_at);
+    if (![start, end, close].every(Number.isFinite)) return null;
+    const th = lang === 'th';
+    const p = n => String(n).padStart(2, '0');
+    const ms = q => `${p(Math.floor(q / 60000))}:${p(Math.floor(q % 60000 / 1000))}`;
+    const hms = q => `${p(Math.floor(q / 3600000))}:${p(Math.floor(q % 3600000 / 60000))}:${p(Math.floor(q % 60000 / 1000))}`;
+    if (start > now) return th ? `ล็อบบี้ ${ms(start - now)}` : `LOBBY · ${ms(start - now)}`;
+    if (end > now) return th ? `เวลาที่เหลือ ${hms(end - now)}` : `NOW · ${hms(end - now)}`;
+    if (close > now) return th ? `เวลารอสิ้นสุด ${ms(close - now)}` : `CLOSING · ${ms(close - now)}`;
+    return null;
+}
+
 function formatCountdown(ms) {
     if (ms <= 0) return 'NOW';
     const totalSec = Math.floor(ms / 1000);
@@ -1299,12 +1318,13 @@ function renderBossList() {
 
         let timerClass = 'timer-normal';
         let timerText = 'Unset';
-        // A Spawned rift (pinned) counts down to its real close, like the dashboard: NOW · 36m 50s.
-        const riftCloseTs = item.kind === 'rift' && item.pinned_alive && item.rift_close_at ? Date.parse(item.rift_close_at) : NaN;
+        // A rift at NOW counts each game phase on its own, like the dashboard (riftPhaseLabel).
+        const riftPhase = isNow ? riftPhaseLabel(item, now, state.lang) : null;
+        const riftCloseTs = riftPhase ? Date.parse(item.rift_close_at) : NaN;
         const riftLeft = Number.isFinite(riftCloseTs) ? riftCloseTs - now : 0;
         if (isNow) {
             timerClass = 'timer-now';
-            timerText = riftLeft > 0 ? `NOW · ${formatCountdown(riftLeft)}` : 'NOW';
+            timerText = riftPhase || 'NOW';
         } else if (Number.isFinite(diff) && diff !== Infinity) {
             if (diff <= 120000) timerClass = 'timer-soon';
             timerText = formatCountdown(diff);
