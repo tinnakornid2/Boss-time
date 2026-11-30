@@ -589,3 +589,17 @@ test('the admin double-click toast reads Get Ready, not Spawned, although it is 
     assert.deepEqual([...order].sort((a, b) => a - b), order, 'pre_spawn is checked before urgent');
     assert.match(body, /let icon = isPreSpawn \? '⚡' : \(urgent \? '🔥' : '🔔'\)/);
 });
+
+test('Invasion label in popups follows /poll, not only the label from page load', () => {
+    // Owner report: popups kept showing [A9] after Admin switched the label to L5.
+    const source = fs.readFileSync(
+        path.join(__dirname, '..', 'public', 'js', 'realtime-alerts.js'),
+        'utf8'
+    );
+    const start = source.indexOf('if (data.hideInvasionBosses !== undefined)');
+    assert.ok(start > 0, 'poll settings block');
+    const block = source.slice(start, source.indexOf('const initial = !state.initialEventsLoaded', start));
+    assert.match(block, /if \(data\.invasionLabel\)/);
+    assert.match(block, /state\.settings\.invasionLabel = cleanInvLabel/);
+    assert.match(block, /localStorage\.setItem\('dashboard\.invasionLabel', cleanInvLabel\)/);
+});

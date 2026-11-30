@@ -1734,6 +1734,17 @@ function ensureDownloadAppButton() {
                 localStorage.setItem('dashboard.hideInvasionBosses', String(Boolean(data.hideInvasionBosses)));
             } catch (_) {}
         }
+        if (data.invasionLabel) {
+            // Admin can change the label (A9 → L5) while screens stay open; popups must follow it.
+            if (!state.settings) state.settings = {};
+            const cleanInvLabel = String(data.invasionLabel).trim();
+            if (cleanInvLabel && state.settings.invasionLabel !== cleanInvLabel) {
+                state.settings.invasionLabel = cleanInvLabel;
+                try {
+                    localStorage.setItem('dashboard.invasionLabel', cleanInvLabel);
+                } catch (_) {}
+            }
+        }
         if (data.invasionColor) {
             if (!state.settings) state.settings = {};
             const cleanInvColor = String(data.invasionColor).trim();
