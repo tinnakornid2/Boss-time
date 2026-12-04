@@ -2565,7 +2565,7 @@ async function updateRiftBoss(req, res, boss, body) {
     }
     const updates = {};
     if (body.not_spawned || body.rift_spawned) {
-        // Not spawned: next start = missed start + cooldown (no play/closing time).
+        // Not spawned: the run still ran, so the next lobby = its close + cooldown (same as Spawned).
         // Spawned: the normal timeline follows from that run's start.
         const next = body.not_spawned ? RiftSchedule.skipRun(boss.rift, Date.now()) : RiftSchedule.confirmRun(boss.rift, Date.now());
         if (!next) return res.status(409).json({ success: false, message: 'No rift run to mark right now' });

@@ -24,32 +24,33 @@ test('open time 10:00 gives lobby 09:55, open until 11:00, closing until 11:01',
     assert.equal(closing.closeAt, at('11:01'));
 });
 
-test('the next run starts six hours after the close, with its lobby five minutes before', () => {
+test('the next lobby opens six hours after the close', () => {
     const next = riftState(maluk({ open_at: iso(at('10:00')) }), at('11:01'));
     assert.equal(next.phase, 'CLOSED');
-    assert.equal(next.lobbyAt, at('16:56'));
-    assert.equal(next.startAt, at('17:01'));
-    assert.equal(next.closeAt, at('18:02'));
+    assert.equal(next.lobbyAt, at('17:01'));
+    assert.equal(next.startAt, at('17:06'));
+    assert.equal(next.closeAt, at('18:07'));
 });
 
 test('an entered close time drives the next run', () => {
     const next = riftState(maluk({ close_at: iso(at('10:50')) }), at('11:00'));
-    assert.equal(next.startAt, at('16:50'));
-    assert.equal(next.lobbyAt, at('16:45'));
+    assert.equal(next.lobbyAt, at('16:50'));
+    assert.equal(next.startAt, at('16:55'));
 });
 
 test('the actual close wins over the open time when both are stored', () => {
     const next = riftState(maluk({ open_at: iso(at('10:00')), close_at: iso(at('10:50')) }), at('12:00'));
-    assert.equal(next.startAt, at('16:50'));
+    assert.equal(next.startAt, at('16:55'));
 });
 
 test('runs keep cycling by themselves across days and after the app was closed', () => {
-    // Owner: a run nobody marks counts as Not spawned, so later runs are 6 h start to start.
+    // Every run is lobby 5 + play 60 + closing 1 + wait 360 = 7 h 06 min apart.
     const rift = maluk({ open_at: iso(at('10:00')) });
-    const first = at('17:01');
-    const later = riftState(rift, first + 10 * 360 * 60 * 1000 + 30 * 60 * 1000);
+    const first = at('17:06');
+    const step = 426 * 60 * 1000;
+    const later = riftState(rift, first + 10 * step + 30 * 60 * 1000);
     assert.equal(later.phase, 'OPEN');
-    assert.equal(later.startAt, first + 10 * 360 * 60 * 1000);
+    assert.equal(later.startAt, first + 10 * step);
     assert.equal(riftState(rift, at('10:00', '30')).startAt % 60000, 0);
 });
 
@@ -61,7 +62,8 @@ test('a future open time counts down to its own lobby first', () => {
 
 test('changed durations apply from the same anchor', () => {
     const next = riftState({ ...maluk({ open_at: iso(at('10:00')) }), run_min: 56 }, at('11:00'));
-    assert.equal(next.startAt, at('16:57'));
+    assert.equal(next.lobbyAt, at('16:57'));
+    assert.equal(next.startAt, at('17:02'));
 });
 
 test('normalizeRift fills defaults, stores ISO times and rejects bad input', () => {
@@ -83,45 +85,46 @@ test('entering one time replaces the old anchor instead of mixing two runs', () 
     assert.equal(kept.run_min, 56);
 });
 
-// ---------- Not spawned (the 50% rift did not appear) ----------
+// ---------- Not spawned (the boss did not appear; the run itself still happened) ----------
 const { skipRun } = require('../public/js/rift-schedule');
 
-test('Not spawned during the run: the next start is 6 h after the missed start, without the hour of play', () => {
+test('Not spawned during the run: the run still closes at 11:01, so the next lobby is 17:01 like Spawned', () => {
     const rift = normalizeRift({ open_at: iso(at('10:00')) });
     const skipped = skipRun(rift, at('10:20'));
-    assert.equal(skipped.close_at, iso(at('10:00')));
+    assert.equal(skipped.close_at, iso(at('11:01')));
     assert.equal(skipped.open_at, null);
     assert.equal(skipped.skip, true);
     const next = riftState(skipped, at('10:21'));
     assert.equal(next.phase, 'CLOSED');
-    assert.equal(next.startAt, at('16:00'));
-    assert.equal(next.lobbyAt, at('15:55'));
+    assert.equal(next.lobbyAt, at('17:01'));
+    assert.equal(next.startAt, at('17:06'));
 });
 
 test('Not spawned during the lobby skips that run, never inventing an earlier one', () => {
     const skipped = skipRun(normalizeRift({ open_at: iso(at('10:00')) }), at('09:57'));
     const state = riftState(skipped, at('09:58'));
     assert.equal(state.phase, 'CLOSED');
-    assert.equal(state.startAt, at('16:00'));
+    assert.equal(state.startAt, at('17:06'));
 });
 
 test('Not spawned after the run closed (pressed late) skips the run that just showed NOW', () => {
     const skipped = skipRun(normalizeRift({ open_at: iso(at('10:00')) }), at('12:00'));
-    assert.equal(riftState(skipped, at('12:00')).startAt, at('16:00'));
+    assert.equal(riftState(skipped, at('12:00')).startAt, at('17:06'));
 });
 
-test('pressed later than the would-be next start, that run is already in progress', () => {
+test('pressed late but before the next lobby, Not spawned still marks the run that just ended', () => {
     const skipped = skipRun(normalizeRift({ open_at: iso(at('10:00')) }), at('16:10'));
-    // Before the normal next lobby (16:56), so the 10:00 run is the one marked; its skip start 16:00 has passed.
+    assert.equal(skipped.close_at, iso(at('11:01')));
     const state = riftState(skipped, at('16:10'));
-    assert.equal(state.phase, 'OPEN');
-    assert.equal(state.startAt, at('16:00'));
+    assert.equal(state.phase, 'CLOSED');
+    assert.equal(state.startAt, at('17:06'));
 });
 
-test('Not spawned twice in a row keeps adding 6 h per missed run', () => {
+test('Not spawned twice in a row: each missed run adds 7 h 06 min, not 6 h', () => {
     const once = skipRun(normalizeRift({ open_at: iso(at('10:00')) }), at('10:20'));
-    const twice = skipRun(once, at('16:10'));
-    assert.equal(riftState(twice, at('16:11')).startAt, at('22:00'));
+    const twice = skipRun(once, at('17:20'));
+    assert.equal(twice.close_at, iso(at('18:07')));
+    assert.equal(riftState(twice, at('17:21')).startAt, at('00:12', '28'));
 });
 
 test('a second press right after a skip has nothing to skip', () => {
@@ -145,68 +148,87 @@ test('entering a time clears Spawned; editing durations keeps it', () => {
     assert.equal(skipRun(confirmed, at('10:30')).confirmed, undefined);
 });
 
-test('Spawned anchors the open time to the run in progress (normal hour of play, 6 h after close)', () => {
+test('Spawned anchors the open time to the run in progress; the next lobby is 6 h after its close', () => {
     const skipped = skipRun(normalizeRift({ open_at: iso(at('10:00')) }), at('10:20'));
-    const confirmed = confirmRun(skipped, at('16:10'));
-    assert.equal(confirmed.open_at, iso(at('16:00')));
+    const confirmed = confirmRun(skipped, at('17:10'));
+    assert.equal(confirmed.open_at, iso(at('17:06')));
     assert.equal(confirmed.close_at, null);
     assert.equal(confirmed.skip, undefined);
-    assert.equal(riftState(confirmed, at('17:02')).startAt, at('23:01'));
+    assert.equal(riftState(confirmed, at('18:10')).startAt, at('00:12', '28'));
     assert.equal(confirmRun(normalizeRift({}), at('10:00')), null);
 });
 
-test('Spawned right after a mistaken Not spawned restores the normal timeline', () => {
+test('Spawned right after a mistaken Not spawned restores the run', () => {
     const skipped = skipRun(normalizeRift({ open_at: iso(at('10:00')) }), at('10:20'));
     const undone = confirmRun(skipped, at('10:21'));
     assert.equal(undone.open_at, iso(at('10:00')));
     assert.equal(riftState(undone, at('10:21')).phase, 'OPEN');
 });
 
-// ---------- No press = Not spawned (owner's rule) ----------
+test('Spawned and Not spawned give the same next run; only Spawned pins NOW', () => {
+    const rift = normalizeRift({ open_at: iso(at('10:00')) });
+    const spawned = confirmRun(rift, at('10:20'));
+    const missed = skipRun(rift, at('10:20'));
+    assert.equal(riftState(spawned, at('11:05')).lobbyAt, riftState(missed, at('11:05')).lobbyAt);
+    const { projectRift } = require('../public/js/rift-schedule');
+    assert.equal(projectRift({ id: 1, kind: 'rift', name: 'Maluk', rift: spawned }, at('10:20')).pinned_alive, true);
+    assert.equal(projectRift({ id: 1, kind: 'rift', name: 'Maluk', rift: missed }, at('10:20')).pinned_alive, false);
+});
+
+// ---------- No press ----------
 const { projectRift } = require('../public/js/rift-schedule');
 
-test('a run nobody marked counts as Not spawned: the next start is 6 h after its start', () => {
+test('a run nobody marked still has lobby, play and closing: runs stay 7 h 06 min apart', () => {
     const rift = normalizeRift({ open_at: iso(at('22:31')) });
-    assert.equal(riftState(rift, at('23:40')).startAt, at('05:32', '28'), 'the entered run spawned: 6 h after its close');
-    assert.equal(riftState(rift, at('07:00', '28')).startAt, at('11:32', '28'));
-    assert.equal(riftState(rift, at('12:40', '28')).startAt, at('17:32', '28'));
+    assert.equal(riftState(rift, at('23:40')).startAt, at('05:37', '28'));
+    assert.equal(riftState(rift, at('07:00', '28')).startAt, at('12:43', '28'));
+    assert.equal(riftState(rift, at('13:50', '28')).startAt, at('19:49', '28'));
+});
+
+test('owner sheet history 2026-12-03/04: lobby 15:05, two unmarked runs, then lobby 12:23 (3 x 7 h 06 min)', () => {
+    const { openAtFromLobby } = require('../public/js/rift-schedule');
+    const day = (hhmm, d) => Date.parse(`2026-12-${d}T${hhmm}:00+07:00`);
+    const rift = { ...DEFAULTS, open_at: openAtFromLobby(iso(day('15:05', '03')), DEFAULTS), confirmed: true };
+    assert.equal(riftState(rift, day('17:00', '03')).lobbyAt, day('22:11', '03'));
+    assert.equal(riftState(rift, day('23:30', '03')).lobbyAt, day('05:17', '04'));
+    assert.equal(riftState(rift, day('06:30', '04')).lobbyAt, day('12:23', '04'));
 });
 
 test('a run nobody marked keeps its phases but is never pinned: NOW only in the lobby five minutes', () => {
     const rift = normalizeRift({ open_at: iso(at('10:00')) });
-    assert.equal(riftState(rift, at('16:58')).phase, 'LOBBY');
+    assert.equal(riftState(rift, at('17:03')).phase, 'LOBBY');
     assert.equal(riftState(rift, at('17:30')).phase, 'OPEN');
-    assert.equal(riftState(rift, at('18:01') + 30 * 1000).phase, 'CLOSING');
+    assert.equal(riftState(rift, at('18:06') + 30 * 1000).phase, 'CLOSING');
     const boss = { id: 1, kind: 'rift', name: 'Maluk', rift };
-    assert.equal(projectRift(boss, at('16:58')).next_spawn, iso(at('16:56')));
+    assert.equal(projectRift(boss, at('17:03')).next_spawn, iso(at('17:01')));
     const open = projectRift(boss, at('17:30'));
     assert.equal(open.pinned_alive, false);
-    assert.equal(open.next_spawn, iso(at('22:56')), 'shows the next run once the lobby NOW is over');
-    const after = riftState(rift, at('18:03'));
+    assert.equal(open.next_spawn, iso(at('00:07', '28')), 'shows the next run once the lobby NOW is over');
+    const after = riftState(rift, at('18:08'));
     assert.equal(after.phase, 'CLOSED');
-    assert.equal(after.startAt, at('23:01'));
+    assert.equal(after.startAt, at('00:12', '28'));
 });
 
-test('Spawned on a run nobody marked: pinned until its close, next start 6 h after the close', () => {
+test('Spawned on a run nobody marked: pinned until its close, next lobby 6 h after the close', () => {
     const rift = normalizeRift({ open_at: iso(at('10:00')) });
     const confirmed = confirmRun(rift, at('17:30'));
-    assert.equal(confirmed.open_at, iso(at('17:01')));
+    assert.equal(confirmed.open_at, iso(at('17:06')));
     assert.equal(confirmed.confirmed, true);
     const pinned = projectRift({ id: 1, kind: 'rift', name: 'Maluk', rift: confirmed }, at('17:30'));
     assert.equal(pinned.pinned_alive, true);
-    assert.equal(pinned.rift_close_at, iso(at('18:02')), 'the dashboard counts down to this close');
-    assert.equal(riftState(confirmed, at('18:10')).startAt, at('00:02', '28'));
+    assert.equal(pinned.rift_close_at, iso(at('18:07')), 'the dashboard counts down to this close');
+    assert.equal(riftState(confirmed, at('18:10')).startAt, at('00:12', '28'));
     // Pressed after that run closed, before the next lobby: still that run.
-    assert.equal(confirmRun(rift, at('20:00')).open_at, iso(at('17:01')));
+    assert.equal(confirmRun(rift, at('20:00')).open_at, iso(at('17:06')));
 });
 
 test('Not spawned on a run nobody marked ends its NOW at once; the next start is unchanged', () => {
     const rift = normalizeRift({ open_at: iso(at('10:00')) });
     const skipped = skipRun(rift, at('17:30'));
-    assert.equal(skipped.close_at, iso(at('17:01')));
+    assert.equal(skipped.close_at, iso(at('18:07')));
     const state = riftState(skipped, at('17:30'));
     assert.equal(state.phase, 'CLOSED');
-    assert.equal(state.startAt, at('23:01'));
+    assert.equal(state.startAt, at('00:12', '28'));
 });
 
 test('a cooldown shorter than one run never lets two runs overlap', () => {
@@ -227,9 +249,9 @@ test('Admin enters the lobby opening: 23:44 with lobby 5 / play 55 / closing 1 g
     assert.equal(s.endAt, at('00:44', '30'));
     assert.equal(s.closeAt, at('00:45', '30'));
     const next = riftState({ ...rift, open_at: openAt }, at('01:00', '30'));
-    // Owner's rule: the next start of play is six hours after the close; its lobby opens 5 min before.
-    assert.equal(next.startAt, at('06:45', '30'));
-    assert.equal(next.lobbyAt, at('06:40', '30'));
+    // The next lobby opens six hours after the close.
+    assert.equal(next.lobbyAt, at('06:45', '30'));
+    assert.equal(next.startAt, at('06:50', '30'));
 });
 
 test('openAtFromLobby uses the lobby length it is given and refuses a bad time', () => {
@@ -240,20 +262,19 @@ test('openAtFromLobby uses the lobby length it is given and refuses a bad time',
     assert.equal(openAtFromLobby('not a time', DEFAULTS), null);
 });
 
-test('owner rule with the lobby time entered: Not spawned or no press adds no lobby/play/closing, next lobby = this lobby + 6 h', () => {
+test('with the lobby time entered: Spawned, Not spawned or no press all give the next lobby 7 h 06 min later', () => {
     const { openAtFromLobby, skipRun } = require('../public/js/rift-schedule');
     const rift = { ...DEFAULTS }; // lobby 5, play 60, closing 1, wait 360
-    // An entered lobby time counts as spawned: 06:40 lobby, 06:45 play, 07:45 end, 07:46 kick-out,
-    // so the next run's lobby opens 13:41 (play 13:46).
+    // 06:40 lobby, 06:45 play, 07:45 end, 07:46 kick-out, so the next lobby opens 13:46 (play 13:51).
     const anchored = { ...rift, open_at: openAtFromLobby(iso(at('06:40', '30')), rift) };
     const next = riftState(anchored, at('07:50', '30'));
-    assert.equal(next.lobbyAt, at('13:41', '30'));
-    assert.equal(next.startAt, at('13:46', '30'));
-    // That 13:41 run gets no press: the one after opens its lobby exactly 6 h later, 19:41.
-    assert.equal(riftState(anchored, at('15:00', '30')).lobbyAt, at('19:41', '30'));
-    // ❌ pressed during that run: the same 19:41, nothing added for lobby, play or closing.
-    const skipped = skipRun(anchored, at('13:50', '30'));
-    assert.equal(riftState(skipped, at('13:51', '30')).lobbyAt, at('19:41', '30'));
+    assert.equal(next.lobbyAt, at('13:46', '30'));
+    assert.equal(next.startAt, at('13:51', '30'));
+    // That 13:46 run gets no press: the one after opens its lobby 7 h 06 min later, 20:52.
+    assert.equal(riftState(anchored, at('15:00', '30')).lobbyAt, at('20:52', '30'));
+    // ❌ pressed during that run: the same 20:52.
+    const skipped = skipRun(anchored, at('13:55', '30'));
+    assert.equal(riftState(skipped, at('13:56', '30')).lobbyAt, at('20:52', '30'));
 });
 
 test('the close time entered is the moment players are removed from the dungeon', () => {
@@ -263,4 +284,12 @@ test('the close time entered is the moment players are removed from the dungeon'
     assert.equal(s.endAt, at('07:45', '30'));
     assert.equal(s.startAt, at('06:45', '30'));
     assert.equal(s.lobbyAt, at('06:40', '30'));
+});
+
+test('rift-panel.js and rift-schedule.js always parse (a stray quote in a label once broke the panel)', () => {
+    const fs = require('node:fs');
+    const vm = require('node:vm');
+    for (const file of ['public/js/rift-panel.js', 'public/js/rift-schedule.js']) {
+        assert.doesNotThrow(() => new vm.Script(fs.readFileSync(file, 'utf8'), { filename: file }), file);
+    }
 });

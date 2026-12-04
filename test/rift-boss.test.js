@@ -19,7 +19,7 @@ test('a projected rift shows the lobby as next_spawn and is not pinned before th
     assert.equal(b.next_spawn, iso(at('09:55')));
     assert.equal(b.pinned_alive, false);
     assert.equal(b.rift_phase, 'CLOSED');
-    assert.equal(b.interval, 360, 'start to start when nobody marks the run');
+    assert.equal(b.interval, 426, 'lobby to lobby, Spawned or not: 5 + 60 + 1 + 360');
     assert.equal(b.last_kill_time, null, 'a rift has no kill');
 });
 
@@ -36,7 +36,7 @@ test('a Spawned rift is NOW from the lobby until the real close, then counts dow
     assert.equal(closing.pinned_alive, true);
     const after = projectRift(r, at('11:01'));
     assert.equal(after.pinned_alive, false);
-    assert.equal(after.next_spawn, iso(at('16:56')));
+    assert.equal(after.next_spawn, iso(at('17:01')));
 });
 
 test('an entered time (not Spawned) shows NOW for the lobby five minutes only, then the next run', () => {
@@ -46,7 +46,7 @@ test('an entered time (not Spawned) shows NOW for the lobby five minutes only, t
     const open = projectRift(r, at('10:30'));
     assert.equal(open.pinned_alive, false);
     assert.equal(open.rift_phase, 'OPEN', 'the real phase stays visible');
-    assert.equal(open.next_spawn, iso(at('16:56')), 'next run: 6 h after this close');
+    assert.equal(open.next_spawn, iso(at('17:01')), 'next lobby: 6 h after this close');
     assert.equal(open.rift_confirmed, false);
 });
 
@@ -88,7 +88,7 @@ test('push alerts a rift 5 minutes before the lobby and at the lobby, not at sta
     assert.equal(items(at('09:50'))[0].spawnMs, at('09:55'));
     assert.equal(items(at('09:55'))[0].spawnMs, at('09:55'));
     assert.equal(items(at('10:30')).length, 0, 'no alert while the run is open');
-    assert.equal(items(at('11:01'))[0].spawnMs, at('16:56'));
+    assert.equal(items(at('11:01'))[0].spawnMs, at('17:01'));
 });
 
 test('a rift with no lobby still alerts at its start', () => {
@@ -177,7 +177,7 @@ test('Admin enters the real close time; close wins, durations are kept, alert is
         assert.equal(stored.alerted_by, null);
         assert.ok(db.getDataRevision() >= before);
         const seen = db.getBosses().find(b => b.id === created.id);
-        assert.equal(seen.next_spawn, iso(closeAt + 355 * MIN));
+        assert.equal(seen.next_spawn, iso(closeAt + 360 * MIN), 'next lobby: 6 h after the close');
     });
 });
 
@@ -259,7 +259,7 @@ test('font color pickers in Settings never change the shared invasion color', ()
 });
 
 
-test('Not spawned on a rift: next start is the missed start + cooldown, alert cleared, a repeat press is refused', async () => {
+test('Not spawned on a rift: the run still closes, next lobby is its close + cooldown, alert cleared, a repeat press is refused', async () => {
     await withServer(async (base) => {
         const startAt = Date.now() - 20 * MIN;
         const created = (await (await send(base, 'POST', '/bosses', 'admin', { name: 'Rift H', kind: 'rift', rift: { open_at: iso(startAt) } })).json()).boss;
@@ -268,11 +268,11 @@ test('Not spawned on a rift: next start is the missed start + cooldown, alert cl
         const res = await send(base, 'PUT', '/bosses/' + created.id, 'admin', { not_spawned: true });
         assert.equal(res.status, 200);
         const stored = db.getBoss(created.id);
-        assert.equal(stored.rift.close_at, iso(startAt));
+        assert.equal(stored.rift.close_at, iso(startAt + 61 * MIN), 'the missed run still ran: play 60 + closing 1');
         assert.equal(stored.pre_spawned, false);
         assert.equal(stored.next_spawn, null);
         const seen = db.getBosses().find(b => b.id === created.id);
-        assert.equal(Date.parse(seen.rift_start_at), Date.parse(stored.rift.close_at) + 360 * MIN);
+        assert.equal(Date.parse(seen.rift_lobby_at), Date.parse(stored.rift.close_at) + 360 * MIN);
         assert.equal(seen.pinned_alive, false);
         assert.equal((await send(base, 'PUT', '/bosses/' + created.id, 'admin', { not_spawned: true })).status, 409);
     });

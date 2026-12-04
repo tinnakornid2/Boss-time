@@ -2,9 +2,10 @@
 // A rift has no kill time. Admin enters either the open (start) time or the actual close time of
 // one run; every later run is derived from that single anchor, so nothing is written on a timer.
 // One run: LOBBY (lobby_min) -> OPEN (run_min) -> CLOSING (closing_min) -> CLOSED (cooldown_min).
-// Owner's rule: the anchored run (an entered time, or Spawned) happened, so the next run starts
-// cooldown_min after its close. A later run nobody marks counts as Not spawned: the one after it
-// starts cooldown_min after its start. Only Spawned (confirmed) pins NOW until the real close.
+// Game rule (owner's sheet history, 2026-12-02..04): every run goes through lobby, play and closing
+// whether the boss appears or not, and the next lobby opens cooldown_min after the close. So runs are
+// lobby + run + closing + cooldown apart (7 h 06 min for Maluk), Spawned or Not spawned alike.
+// Spawned and Not spawned differ only in display: only Spawned (confirmed) pins NOW until the close.
 (function (root) {
     'use strict';
 
@@ -50,13 +51,13 @@
         const runMs = d.run_min * MINUTE;
         const closingMs = d.closing_min * MINUTE;
         const spanMs = runMs + closingMs;
-        // Start to start for runs nobody marked (Not spawned); never shorter than one whole run.
-        const stepMs = Math.max(d.cooldown_min * MINUTE, lobbyMs + spanMs);
-        // A skipped run (Not spawned) is stored as close_at = its start, so in both cases the
-        // first following run starts cooldown_min after close_at.
+        // Lobby to lobby (and start to start) for every run: the next lobby opens cooldown_min after a close.
+        const stepMs = lobbyMs + spanMs + d.cooldown_min * MINUTE;
+        // A skipped run (Not spawned) is stored with close_at = its real close, like any other run;
+        // the skip flag only stops it from being shown again.
         const skipped = rift.skip === true;
-        const anchorStart = skipped ? closeMs : closeMs - spanMs;
-        const firstStart = closeMs + d.cooldown_min * MINUTE;
+        const anchorStart = closeMs - spanMs;
+        const firstStart = closeMs + d.cooldown_min * MINUTE + lobbyMs;
         let k;
         let startAt;
         if (!skipped && nowMs < closeMs) {
@@ -115,7 +116,7 @@
         const s = riftState(rift, nowMs);
         if (!s) return null;
         if (s.phase !== 'CLOSED') return s.startAt;
-        if (s.k === 1 && rift.skip === true) return includeSkipped ? timeMs(rift.close_at) : null; // the skipped run itself
+        if (s.k === 1 && rift.skip === true) return includeSkipped ? s.prevStartAt : null; // the skipped run itself
         return s.prevStartAt;
     }
 
@@ -134,12 +135,14 @@
         return out;
     }
 
-    // Not spawned (the rift did not appear): the next start is cooldown_min after the missed
-    // start, without the play and closing time.
+    // Not spawned (the boss did not appear): the run still had its lobby, play and closing, so the
+    // next lobby opens cooldown_min after this run's close, the same as after Spawned.
     function skipRun(rift, nowMs) {
         const startMs = markedRunStart(rift, nowMs);
         if (startMs === null) return null;
-        return { ...cleanDurations(rift), open_at: null, close_at: new Date(startMs).toISOString(), skip: true };
+        const d = durations(rift);
+        const closeMs = startMs + (d.run_min + d.closing_min) * MINUTE;
+        return { ...cleanDurations(rift), open_at: null, close_at: new Date(closeMs).toISOString(), skip: true };
     }
 
     // Spawned: the run happened, so the normal timeline follows from its start, and only a
@@ -167,7 +170,7 @@
         const s = riftState(rift, nowMs);
         const base = {
             ...boss,
-            interval: Math.max(d.cooldown_min, d.lobby_min + d.run_min + d.closing_min), // start to start when nobody marks a run
+            interval: d.lobby_min + d.run_min + d.closing_min + d.cooldown_min, // lobby to lobby, Spawned or not
             last_kill_time: null,
             auto_advanced: false,
             post_maintenance: false,
