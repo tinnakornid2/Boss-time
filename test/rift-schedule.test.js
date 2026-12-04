@@ -318,6 +318,7 @@ test('Rift settings tab: list rows with Edit, no Spawned / Not spawned / Adjust 
     const src = require('node:fs').readFileSync('public/js/rift-panel.js', 'utf8');
     const card = src.slice(src.indexOf('function bossCard('), src.indexOf('function render('));
     assert.doesNotMatch(card, /rift_spawned|not_spawned|tr\('adjust'\)/, 'marks live on the dashboard row only');
+    assert.doesNotMatch(card, /unset_kill_time/, 'no Unset in the tab (owner: confusing)');
     assert.match(card, /editDialog\(boss\)/);
     assert.match(src, /name: 'cooldown_h'/);
     assert.match(src, /name: 'cooldown_m'/);

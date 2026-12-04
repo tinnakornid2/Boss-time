@@ -253,11 +253,7 @@
                 h('span', { class: `rp-phase rp-phase-${boss.rift_phase || 'none'}` }, tr(`phase_${boss.rift_phase || null}`))),
             h('p', { class: 'rp-note' }, unset ? tr('unset_state') : nextLine(rift), ` · ${tr('cycle', { time: hm(RS.cycleMinutes(rift)) })}`),
             h('div', { class: 'rp-grid' },
-                h('button', { type: 'button', class: 'rp-btn', onclick: () => editDialog(boss) }, tr('edit_btn')),
-                unset ? null : h('button', { type: 'button', class: 'rp-btn rp-danger', onclick: () => {
-                    if (!root.confirm(tr('unset_confirm', { name: boss.name }))) return;
-                    run(() => api('PUT', `/bosses/${boss.id}`, { unset_kill_time: true }));
-                } }, tr('unset'))));
+                h('button', { type: 'button', class: 'rp-btn', onclick: () => editDialog(boss) }, tr('edit_btn'))));
     }
 
     function render() {
