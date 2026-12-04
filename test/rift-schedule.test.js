@@ -293,3 +293,36 @@ test('rift-panel.js and rift-schedule.js always parse (a stray quote in a label 
         assert.doesNotThrow(() => new vm.Script(fs.readFileSync(file, 'utf8'), { filename: file }), file);
     }
 });
+
+test('Admin types only HH:MM: the nearest day is picked (just opened, or the next one)', () => {
+    const { lobbyFromClock } = require('../public/js/rift-schedule');
+    const local = (y, mo, d, hh, mm) => new Date(y, mo - 1, d, hh, mm).getTime();
+    const now = local(2026, 12, 4, 13, 22);
+    assert.equal(lobbyFromClock('19:29', now), new Date(local(2026, 12, 4, 19, 29)).toISOString(), 'later today');
+    assert.equal(lobbyFromClock('12:23', now), new Date(local(2026, 12, 4, 12, 23)).toISOString(), 'just opened');
+    const lateNight = local(2026, 12, 4, 23, 50);
+    assert.equal(lobbyFromClock('02:35', lateNight), new Date(local(2026, 12, 5, 2, 35)).toISOString(), 'after midnight = tomorrow');
+    const earlyMorning = local(2026, 12, 5, 0, 10);
+    assert.equal(lobbyFromClock('23:53', earlyMorning), new Date(local(2026, 12, 4, 23, 53)).toISOString(), 'before midnight = yesterday');
+    assert.equal(lobbyFromClock('', now), null);
+    assert.equal(lobbyFromClock('25:00', now), null);
+});
+
+test('one run is lobby + play + closing + wait (Maluk 426 min = 7 h 06 min)', () => {
+    const { cycleMinutes } = require('../public/js/rift-schedule');
+    assert.equal(cycleMinutes(DEFAULTS), 426);
+    assert.equal(cycleMinutes({ ...DEFAULTS, cooldown_min: 390 }), 456);
+});
+
+test('Rift settings tab: list rows with Edit, no Spawned / Not spawned / Adjust buttons; wait in hours + minutes', () => {
+    const src = require('node:fs').readFileSync('public/js/rift-panel.js', 'utf8');
+    const card = src.slice(src.indexOf('function bossCard('), src.indexOf('function render('));
+    assert.doesNotMatch(card, /rift_spawned|not_spawned|tr\('adjust'\)/, 'marks live on the dashboard row only');
+    assert.match(card, /editDialog\(boss\)/);
+    assert.match(src, /name: 'cooldown_h'/);
+    assert.match(src, /name: 'cooldown_m'/);
+    assert.match(src, /cooldown_min: num\('cooldown_h'\) \* 60 \+ num\('cooldown_m'\)/);
+    assert.match(src, /type: 'time', name: 'lobby_clock'/);
+    assert.match(src, /RS\.lobbyFromClock\(typed, serverNow\(\)\)/);
+    assert.match(src, /onclick: \(\) => addDialog\(\)/);
+});

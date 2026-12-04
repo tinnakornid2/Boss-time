@@ -356,7 +356,9 @@ test('rift time fields take the time the lobby opens and the edit dialog keeps t
     assert.match(panel, /RS\.openAtFromLobby\(lobby, rift\)/);
     assert.match(panel, /value: toInput\(boss\.rift_lobby_at\)/);
     assert.ok(!panel.includes('toInput(boss.rift_start_at)'), 'no field is pre-filled with the start of play');
-    assert.match(panel, /form\.elements\.open_at\.value !== lobbyShown/);
+    // Add/Edit dialog: HH:MM lobby time, compared with the lobby shown so an untouched field keeps the run.
+    assert.match(panel, /lobbyShown = editing && boss\.rift_lobby_at \? clock\(boss\.rift_lobby_at\) : ''/);
+    assert.match(panel, /typed && typed !== lobbyShown/);
 });
 
 test('a Spawned rift row counts down to its real close next to NOW; other NOW rows are unchanged', () => {

@@ -29,7 +29,12 @@
             spawned: '✅ Spawned', not_spawned: '❌ Not spawned', adjust: '🕒 Adjust time', mark_hint: 'For the run showing NOW (or the one that just closed). Spawned: NOW stays with a countdown to the close. Spawned, Not spawned or no press: the next lobby opens 6 h after this run\'s close.',
             not_spawned_confirm: '{name} did not spawn? The next start moves to {time}.',
             row_not_spawned_confirm: 'Did this rift NOT spawn? The run still closes as usual; the next lobby opens 6 h after its close.',
-            row_saved: 'Saved · next start {time}', row_nothing: 'No run to mark right now', cancel: 'Cancel', adjust_title: '🕒 Adjust time'
+            row_saved: 'Saved · next start {time}', row_nothing: 'No run to mark right now', cancel: 'Cancel', adjust_title: '🕒 Adjust time',
+            add_btn: '+ Add rift boss', add_title: '➕ Add rift boss', edit_btn: '✏️ Edit', next_lobby: 'Next lobby {time}', closes: 'Closes {time}', unset_state: 'Unset · no time yet',
+            wait: 'Wait after close', hours: 'h', minutes: 'min', cycle: 'One run = {time}', minutes_unit: 'min',
+            lobby_clock: 'Lobby opens (time)', lobby_clock_hint: 'Type the lobby time shown in the game (HH:MM). The nearest day is picked for you. Leave it as it is to keep the current run.',
+            add_clock_hint: 'Optional: the time a lobby opened or will open (HH:MM). Leave empty and set it later with 🕒 on the boss row.',
+            marks_hint: 'Use ✅ Spawned / ❌ Not spawned / 🕒 Adjust time on the boss row in the dashboard.'
         },
         th: {
             title: 'ดันเจี้ยนริฟท์', add: 'เพิ่มบอสริฟท์', name: 'ชื่อบอส',
@@ -49,7 +54,12 @@
             spawned: '✅ เกิด', not_spawned: '❌ ไม่เกิด', adjust: '🕒 ปรับเวลา', mark_hint: 'ใช้กับรอบที่ขึ้น NOW (หรือรอบที่เพิ่งปิด) เกิด: ค้าง NOW พร้อมนับถอยหลังถึงเวลาปิด ไม่ว่าเกิด ไม่เกิด หรือไม่กด ล็อบบี้รอบถัดไปเปิด 6 ชม. หลังเวลาปิดรอบนี้',
             not_spawned_confirm: '{name} ไม่เกิดใช่ไหม? รอบถัดไปจะเริ่ม {time}',
             row_not_spawned_confirm: 'รอบนี้ริฟท์ไม่เกิดใช่ไหม? ดันยังนับเวลาจนปิดตามปกติ ล็อบบี้รอบถัดไปเปิด 6 ชม. หลังเวลาปิด',
-            row_saved: 'บันทึกแล้ว · รอบถัดไปเริ่ม {time}', row_nothing: 'ตอนนี้ยังไม่มีรอบให้กด', cancel: 'ยกเลิก', adjust_title: '🕒 ปรับเวลา'
+            row_saved: 'บันทึกแล้ว · รอบถัดไปเริ่ม {time}', row_nothing: 'ตอนนี้ยังไม่มีรอบให้กด', cancel: 'ยกเลิก', adjust_title: '🕒 ปรับเวลา',
+            add_btn: '+ เพิ่มบอสริฟท์', add_title: '➕ เพิ่มบอสริฟท์', edit_btn: '✏️ แก้ไข', next_lobby: 'ล็อบบี้ถัดไป {time}', closes: 'ปิด {time}', unset_state: 'Unset · ยังไม่ได้ใส่เวลา',
+            wait: 'พักหลังปิด', hours: 'ชม.', minutes: 'นาที', cycle: '1 รอบ = {time}', minutes_unit: 'นาที',
+            lobby_clock: 'เวลาเปิดล็อบบี้', lobby_clock_hint: 'ใส่เวลาล็อบบี้ตามในเกม (ชม.:นาที) ระบบเลือกวันที่ใกล้ที่สุดให้เอง ถ้าไม่แก้ รอบปัจจุบันคงเดิม',
+            add_clock_hint: 'ไม่ใส่ก็ได้: เวลาที่ล็อบบี้เปิดหรือจะเปิด (ชม.:นาที) ใส่ทีหลังด้วยปุ่ม 🕒 ในแถวบอส',
+            marks_hint: 'กด ✅ เกิด / ❌ ไม่เกิด / 🕒 ปรับเวลา ได้ที่แถวบอสในหน้าหลัก'
         }
     };
     const lang = () => { try { return localStorage.getItem('tracker_lang') === 'th' ? 'th' : 'en'; } catch (_) { return 'en'; } };
@@ -83,9 +93,7 @@
     let mount = null;
     let bosses = [];
     let status = '';
-    let openEdit = new Set();
     let sharedSounds = {};
-    const openTime = new Set();
 
     async function api(method, url, body) {
         const res = await fetch(url, {
@@ -129,19 +137,42 @@
     const numberField = (label, name, value) => h('label', { class: 'rp-field' }, label,
         h('input', { type: 'number', name, min: '0', step: '1', value: value ?? '', inputmode: 'numeric' }));
 
+    // "7 h 06 min" / "7 ชม. 06 นาที"
+    const hm = (total) => `${Math.floor(total / 60)} ${tr('hours')} ${pad(total % 60)} ${tr('minutes')}`;
+
+    // Lobby / play / closing in minutes; the long wait in hours + minutes (stored as cooldown_min).
+    // A live line shows one whole run, which is the same for Spawned and Not spawned.
     function durationFields(rift) {
         const r = { ...RS.DEFAULTS, ...(rift || {}) };
-        return h('div', { class: 'rp-grid' },
-            numberField(tr('lobby'), 'lobby_min', r.lobby_min),
-            numberField(tr('run'), 'run_min', r.run_min),
-            numberField(tr('closing'), 'closing_min', r.closing_min),
-            numberField(tr('cooldown'), 'cooldown_min', r.cooldown_min));
+        const cycle = h('p', { class: 'rp-cycle' });
+        const box = h('div', { class: 'rp-timeline', oninput: () => update() },
+            h('div', { class: 'rp-grid' },
+                numberField(tr('lobby'), 'lobby_min', r.lobby_min),
+                numberField(tr('run'), 'run_min', r.run_min),
+                numberField(tr('closing'), 'closing_min', r.closing_min)),
+            h('div', { class: 'rp-wait' }, h('span', null, tr('wait')),
+                h('div', { class: 'rp-grid' },
+                    h('label', { class: 'rp-unit' }, h('input', { type: 'number', name: 'cooldown_h', min: '0', max: '168', step: '1', value: Math.floor(r.cooldown_min / 60), inputmode: 'numeric' }), tr('hours')),
+                    h('label', { class: 'rp-unit' }, h('input', { type: 'number', name: 'cooldown_m', min: '0', max: '59', step: '1', value: r.cooldown_min % 60, inputmode: 'numeric' }), tr('minutes')))),
+            cycle);
+        function update() {
+            const form = box.closest('form');
+            if (!form) return;
+            const d = readDurations(form);
+            cycle.textContent = Object.values(d).every(Number.isFinite) ? tr('cycle', { time: hm(RS.cycleMinutes(d)) }) : '';
+        }
+        queueMicrotask(update);
+        return box;
     }
 
     function readDurations(form) {
-        const out = {};
-        for (const key of Object.keys(RS.DEFAULTS)) out[key] = Number(form.elements[key].value);
-        return out;
+        const num = (name) => Number(form.elements[name].value || 0);
+        return {
+            lobby_min: num('lobby_min'),
+            run_min: num('run_min'),
+            closing_min: num('closing_min'),
+            cooldown_min: num('cooldown_h') * 60 + num('cooldown_m')
+        };
     }
 
     // The open field holds the time the lobby opens (what the game shows); the server stores the
@@ -200,94 +231,44 @@
             hidden);
     }
 
-    function addForm() {
-        const form = h('form', { class: 'rp-card', onsubmit: (e) => {
-            e.preventDefault();
-            run(() => api('POST', '/bosses', {
-                kind: 'rift',
-                name: form.elements.name.value,
-                location: form.elements.location.value,
-                chance_of_appearing: form.elements.chance.value || '100',
-                color: form.elements.color.value || null,
-                rift: readDurations(form)
-            }));
-        } },
-        h('h3', null, tr('add')),
-        h('div', { class: 'rp-grid' },
-            h('label', { class: 'rp-field' }, tr('name'), h('input', { name: 'name', required: true, maxlength: '100', placeholder: 'Maluk' })),
-            h('label', { class: 'rp-field' }, tr('location'), h('input', { name: 'location', maxlength: '100', placeholder: "Maluk's Castle" })),
-            h('label', { class: 'rp-field' }, tr('chance'), h('input', { name: 'chance', type: 'number', min: '0', max: '100', value: '50' }))),
-        durationFields(null),
-        colorField(''),
-        h('button', { type: 'submit', class: 'rp-btn rp-primary' }, tr('create')));
-        return form;
+    // "Next lobby 19:29", or while a run is going "Closes 13:29 · next lobby 19:29".
+    function nextLine(rift) {
+        const s = RS.riftState(rift, serverNow());
+        if (!s) return tr('unset_state');
+        const isoOf = (ms) => new Date(ms).toISOString();
+        if (s.phase === 'CLOSED') return tr('next_lobby', { time: clock(isoOf(s.lobbyAt)) });
+        const next = RS.riftState(rift, s.closeAt);
+        return `${tr('closes', { time: clock(isoOf(s.closeAt)) })} · ${tr('next_lobby', { time: clock(isoOf(next.lobbyAt)) })}`;
     }
 
+    // One compact row per rift, like the event list: name, next lobby, one-run length, ✏️ and Unset.
+    // ✅ / ❌ / 🕒 live on the dashboard boss row only (owner's choice).
     function bossCard(boss) {
         const rift = boss.rift || {};
-        const timeForm = h('form', { class: 'rp-grid', onsubmit: (e) => {
-            e.preventDefault();
-            const times = timesFromForm(timeForm, rift);
-            if (!times) return;
-            openTime.delete(boss.id);
-            run(() => api('PUT', `/bosses/${boss.id}`, { rift: times }));
-        } },
-        h('label', { class: 'rp-field' }, tr('open_time'), h('input', { type: 'datetime-local', name: 'open_at', value: toInput(boss.rift_lobby_at) })),
-        h('label', { class: 'rp-field' }, tr('close_time'), h('input', { type: 'datetime-local', name: 'close_at', value: '' })),
-        h('button', { type: 'submit', class: 'rp-btn rp-primary' }, tr('set_time')));
-
-        const editForm = h('form', { class: 'rp-edit', onsubmit: (e) => {
-            e.preventDefault();
-            run(() => api('PUT', `/bosses/${boss.id}`, {
-                name: editForm.elements.name.value,
-                location: editForm.elements.location.value,
-                chance_of_appearing: editForm.elements.chance.value,
-                color: editForm.elements.color.value || null,
-                rift: readDurations(editForm)
-            }));
-        } },
-        h('div', { class: 'rp-grid' },
-            h('label', { class: 'rp-field' }, tr('name'), h('input', { name: 'name', required: true, maxlength: '100', value: boss.name || '' })),
-            h('label', { class: 'rp-field' }, tr('location'), h('input', { name: 'location', maxlength: '100', value: boss.location || '' })),
-            h('label', { class: 'rp-field' }, tr('chance'), h('input', { name: 'chance', type: 'number', min: '0', max: '100', value: boss.chance_of_appearing || '' }))),
-        durationFields(rift),
-        colorField(boss.color),
-        h('button', { type: 'submit', class: 'rp-btn' }, tr('save')));
-
-        const details = h('details', { open: openEdit.has(boss.id), ontoggle: () => { if (details.open) openEdit.add(boss.id); else openEdit.delete(boss.id); } },
-            h('summary', null, tr('durations')), editForm);
-
-        return h('div', { class: 'rp-card', 'data-rift-id': String(boss.id) },
+        const unset = !boss.rift_phase;
+        return h('div', { class: 'rp-card rp-row', 'data-rift-id': String(boss.id) },
             h('div', { class: 'rp-head' },
-                h('strong', { style: HEX.test(boss.color || '') ? `color:${boss.color}` : null }, boss.name, boss.location ? h('span', { class: 'rp-loc' }, ` · ${boss.location}`) : null),
+                h('strong', { style: HEX.test(boss.color || '') ? `color:${boss.color}` : null }, boss.name,
+                    h('span', { class: 'rp-loc' }, `${boss.location ? ` · ${boss.location}` : ''}${boss.chance_of_appearing ? ` · ${boss.chance_of_appearing}%` : ''}`)),
                 h('span', { class: `rp-phase rp-phase-${boss.rift_phase || 'none'}` }, tr(`phase_${boss.rift_phase || null}`))),
-            boss.rift_start_at ? h('p', { class: 'rp-note' }, tr('next', { start: clock(boss.rift_start_at), close: clock(boss.rift_close_at) })) : null,
-            boss.rift_phase ? h('div', { class: 'rp-grid' },
-                h('button', { type: 'button', class: 'rp-btn rp-yes', onclick: () => run(() => api('PUT', '/bosses/' + boss.id, { rift_spawned: true })) }, tr('spawned')),
-                h('button', { type: 'button', class: 'rp-btn rp-no', onclick: () => {
-                    const next = RS.skipRun(boss.rift || {}, serverNow());
-                    if (!next) { status = tr('error'); render(); return; }
-                    const nextStart = RS.riftState(next, serverNow());
-                    if (!root.confirm(tr('not_spawned_confirm', { name: boss.name, time: clock(nextStart && new Date(nextStart.startAt).toISOString()) }))) return;
-                    run(() => api('PUT', '/bosses/' + boss.id, { not_spawned: true }));
-                } }, tr('not_spawned')),
-                h('button', { type: 'button', class: 'rp-btn', 'aria-expanded': String(openTime.has(boss.id)), onclick: () => { if (openTime.has(boss.id)) openTime.delete(boss.id); else openTime.add(boss.id); render(); } }, tr('adjust'))) : null,
-            boss.rift_phase ? h('p', { class: 'rp-note' }, tr('mark_hint')) : null,
-            !boss.rift_phase || openTime.has(boss.id) ? h('div', { class: 'rp-time' }, timeForm, h('p', { class: 'rp-note' }, tr('time_hint'))) : null,
-            details,
-            h('button', { type: 'button', class: 'rp-btn rp-danger', onclick: () => {
-                if (!root.confirm(tr('unset_confirm', { name: boss.name }))) return;
-                run(() => api('PUT', `/bosses/${boss.id}`, { unset_kill_time: true }));
-            } }, tr('unset')));
+            h('p', { class: 'rp-note' }, unset ? tr('unset_state') : nextLine(rift), ` · ${tr('cycle', { time: hm(RS.cycleMinutes(rift)) })}`),
+            h('div', { class: 'rp-grid' },
+                h('button', { type: 'button', class: 'rp-btn', onclick: () => editDialog(boss) }, tr('edit_btn')),
+                unset ? null : h('button', { type: 'button', class: 'rp-btn rp-danger', onclick: () => {
+                    if (!root.confirm(tr('unset_confirm', { name: boss.name }))) return;
+                    run(() => api('PUT', `/bosses/${boss.id}`, { unset_kill_time: true }));
+                } }, tr('unset'))));
     }
 
     function render() {
         if (!mount || !mount.isConnected) return;
         mount.replaceChildren(h('div', { id: 'rift-panel' },
-            h('h2', null, `🌀 ${tr('title')}`),
+            h('div', { class: 'rp-head' },
+                h('h2', null, `🌀 ${tr('title')}`),
+                h('button', { type: 'button', class: 'rp-btn rp-primary', onclick: () => addDialog() }, tr('add_btn'))),
             status ? h('p', { class: 'rp-status', role: 'status' }, status) : null,
             bosses.length ? bosses.map(bossCard) : h('p', { class: 'rp-note' }, tr('none')),
-            addForm()));
+            h('p', { class: 'rp-note' }, tr('marks_hint'))));
     }
 
     // Shared sounds (Admin only), shown at the end of Settings → Audio in #shared-sounds-mount
@@ -381,6 +362,13 @@
             #rift-panel .rp-swatch{width:18px;height:18px;border-radius:50%;border:1px solid rgba(255,255,255,.35);padding:0;cursor:pointer}
             #rift-panel .rp-swatch[aria-pressed=true]{outline:2px solid #fff;outline-offset:1px}
             #rift-panel .rp-custom{width:26px;height:20px;padding:0;border:1px solid #3f3f46;border-radius:5px;background:none;cursor:pointer}
+            #rift-panel .rp-row{gap:6px}
+            #rift-panel .rp-narrow{flex:0 1 80px}
+            #rift-panel .rp-timeline{display:flex;flex-direction:column;gap:6px;padding:8px;border:1px solid rgba(255,255,255,.08);border-radius:8px}
+            #rift-panel .rp-wait{display:flex;flex-direction:column;gap:2px;font-size:10px;color:#a1a1aa}
+            #rift-panel .rp-unit{display:flex;align-items:center;gap:5px;font-size:11px;color:#d4d4d8}
+            #rift-panel .rp-unit input{width:64px}
+            #rift-panel .rp-cycle{margin:0;font-size:11px;font-weight:700;color:#c4b5fd}
             #rift-panel.rp-dialog{background:#101012;border:1px solid #3f3f46;border-radius:14px;width:min(440px,100%);box-sizing:border-box;margin:auto}
             [data-rift-action]{padding:3px!important;font-size:12px!important;line-height:1!important}
             /* Rift rows have ✅ ❌ 🕒 ⋮ (4 buttons): widen the 76px action column, only in tables that hold a rift row. */
@@ -452,46 +440,57 @@
 
     // ⋮ → Edit on a rift row (scripts/patch-dashboard-rift-edit.js) opens this instead of the
     // generic Edit Boss dialog, which has no rift fields. One PUT on Save.
-    function editDialog(boss) {
+    // The same dialog adds (boss = null) and edits a rift, like the event dialog. The lobby time is
+    // HH:MM only; RS.lobbyFromClock picks the nearest day. One request on Save.
+    function riftDialog(boss) {
         let close = () => {};
-        const rift = boss.rift || {};
-        const lobbyShown = toInput(boss.rift_lobby_at);
+        const editing = Boolean(boss);
+        const rift = (boss && boss.rift) || {};
+        const lobbyShown = editing && boss.rift_lobby_at ? clock(boss.rift_lobby_at) : '';
         const form = h('form', { id: 'rift-panel', class: 'rp-dialog', onsubmit: (e) => {
             e.preventDefault();
             const durations = readDurations(form);
             const body = {
                 name: form.elements.name.value,
                 location: form.elements.location.value,
-                chance_of_appearing: form.elements.chance.value,
+                chance_of_appearing: form.elements.chance.value || '100',
                 color: form.elements.color.value || null,
                 rift: durations
             };
             // Only a changed time moves the timer; otherwise the run (and a ✅ Spawned) stays.
-            if (form.elements.open_at.value && form.elements.open_at.value !== lobbyShown) {
-                const open = RS.openAtFromLobby(fromInput(form.elements.open_at.value), durations);
+            const typed = form.elements.lobby_clock.value;
+            if (typed && typed !== lobbyShown) {
+                const open = RS.openAtFromLobby(RS.lobbyFromClock(typed, serverNow()), durations);
                 if (open) body.rift = { ...durations, open_at: open };
             }
             close();
+            if (!editing) {
+                run(() => api('POST', '/bosses', { kind: 'rift', ...body }));
+                return;
+            }
             const sound = form.elements.alert_sound ? (form.elements.alert_sound.value || null) : undefined;
             const soundChanged = sound !== undefined && sound !== (boss.alert_sound || null);
             send(boss.id, body).then(() => soundChanged ? api('PUT', `/bosses/${boss.id}/sound`, { alert_sound: sound }).catch(e => toast(`${tr('error')}: ${e.message}`, false)) : null);
         } },
-        h('h2', null, tr('edit_title')),
+        h('h2', null, editing ? tr('edit_title') : tr('add_title')),
         h('div', { class: 'rp-grid' },
-            h('label', { class: 'rp-field' }, tr('name'), h('input', { name: 'name', required: true, maxlength: '100', value: boss.name || '' })),
-            h('label', { class: 'rp-field' }, tr('location'), h('input', { name: 'location', maxlength: '100', value: boss.location || '' })),
-            h('label', { class: 'rp-field' }, tr('chance'), h('input', { name: 'chance', type: 'number', min: '0', max: '100', value: boss.chance_of_appearing || '' }))),
+            h('label', { class: 'rp-field' }, tr('name'), h('input', { name: 'name', required: true, maxlength: '100', value: editing ? boss.name || '' : '', placeholder: 'Maluk' })),
+            h('label', { class: 'rp-field' }, tr('location'), h('input', { name: 'location', maxlength: '100', value: editing ? boss.location || '' : '', placeholder: "Maluk's Castle" })),
+            h('label', { class: 'rp-field rp-narrow' }, tr('chance'), h('input', { name: 'chance', type: 'number', min: '0', max: '100', value: editing ? boss.chance_of_appearing || '' : '50' }))),
         h('div', { class: 'rp-grid' },
-            h('label', { class: 'rp-field' }, tr('open_time'), h('input', { type: 'datetime-local', name: 'open_at', value: lobbyShown }))),
-        h('p', { class: 'rp-note' }, tr('edit_time_hint')),
+            h('label', { class: 'rp-field' }, tr('lobby_clock'), h('input', { type: 'time', name: 'lobby_clock', value: lobbyShown }))),
+        h('p', { class: 'rp-note' }, editing ? tr('lobby_clock_hint') : tr('add_clock_hint')),
         durationFields(rift),
-        soundField(boss.alert_sound),
-        colorField(boss.color),
+        editing ? soundField(boss.alert_sound) : null,
+        colorField(editing ? boss.color : ''),
         h('div', { class: 'rp-grid' },
-            h('button', { type: 'submit', class: 'rp-btn rp-primary' }, tr('save')),
+            h('button', { type: 'submit', class: 'rp-btn rp-primary' }, editing ? tr('save') : tr('create')),
             h('button', { type: 'button', class: 'rp-btn', onclick: () => close() }, tr('cancel'))));
         close = dialog(form);
     }
+
+    const editDialog = (boss) => riftDialog(boss);
+    const addDialog = () => riftDialog(null);
 
     async function withBoss(bossOrId, open) {
         const boss = bossOrId && typeof bossOrId === 'object' && bossOrId.rift ? bossOrId : await findBoss(bossOrId && typeof bossOrId === 'object' ? bossOrId.id : bossOrId);

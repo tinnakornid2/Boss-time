@@ -128,6 +128,27 @@
         return new Date(ms + durations(rift).lobby_min * MINUTE).toISOString();
     }
 
+    // Admin types only HH:MM (like an event). Pick the day that puts it nearest to nowMs, in this
+    // device's local time: a lobby that just opened (earlier today) or the next one (later, maybe
+    // tomorrow). ISO string, or null for an empty or bad time.
+    function lobbyFromClock(hhmm, nowMs) {
+        const m = /^(\d{1,2}):(\d{2})$/.exec(String(hhmm || '').trim());
+        if (!m || Number(m[1]) > 23 || Number(m[2]) > 59) return null;
+        const base = new Date(nowMs);
+        let best = null;
+        for (const dayShift of [-1, 0, 1]) {
+            const d = new Date(base.getFullYear(), base.getMonth(), base.getDate() + dayShift, Number(m[1]), Number(m[2]), 0, 0);
+            if (best === null || Math.abs(d.getTime() - nowMs) < Math.abs(best - nowMs)) best = d.getTime();
+        }
+        return new Date(best).toISOString();
+    }
+
+    // Minutes from one lobby to the next, the same for Spawned and Not spawned.
+    function cycleMinutes(rift) {
+        const d = durations(rift);
+        return d.lobby_min + d.run_min + d.closing_min + d.cooldown_min;
+    }
+
     function cleanDurations(rift) {
         const out = normalizeRift({ open_at: null }, rift);
         delete out.skip;
@@ -200,7 +221,7 @@
         return bosses.map(boss => projectRift(boss, nowMs));
     }
 
-    const api = { DEFAULTS, isRift, riftState, normalizeRift, projectRift, projectBosses, skipRun, confirmRun, openAtFromLobby };
+    const api = { DEFAULTS, isRift, riftState, normalizeRift, projectRift, projectBosses, skipRun, confirmRun, openAtFromLobby, lobbyFromClock, cycleMinutes };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     if (root) root.RiftSchedule = api;
 })(typeof window !== 'undefined' ? window : globalThis);
