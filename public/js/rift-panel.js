@@ -26,12 +26,12 @@
             saved: 'Saved', error: 'Not saved', unset_confirm: 'Unset {name}? Its timer stops on every screen.',
             phase_LOBBY: 'Lobby', phase_OPEN: 'Open', phase_CLOSING: 'Closing', phase_CLOSED: 'Closed', phase_null: 'Unset',
             next: 'Start {start} · close {close}', durations: 'Name, chance and timeline', color: 'Font color', custom: 'Custom',
-            spawned: '✅ Spawned', not_spawned: '❌ Not spawned', adjust: '🕒 Adjust time', mark_hint: 'For the run showing NOW (or the one that just closed). Spawned: NOW stays with a countdown to the close. Spawned, Not spawned or no press: the next lobby opens 6 h after this run\'s close.',
+            spawned: '✅ Spawned', not_spawned: '❌ Not spawned', adjust: '🕒 Adjust time', mark_hint: 'For the run showing NOW (or the one that just closed). Spawned: NOW stays with a countdown to the close. Not spawned or no press: the next lobby uses the Not spawned gap set in Edit.',
             not_spawned_confirm: '{name} did not spawn? The next start moves to {time}.',
-            row_not_spawned_confirm: 'Did this rift NOT spawn? The run still closes as usual; the next lobby opens 6 h after its close.',
+            row_not_spawned_confirm: 'Did this rift NOT spawn? The next lobby uses the Not spawned gap (set in Settings → Rift → Edit).',
             row_saved: 'Saved · next start {time}', row_nothing: 'No run to mark right now', cancel: 'Cancel', adjust_title: '🕒 Adjust time',
             add_btn: '+ Add rift boss', add_title: '➕ Add rift boss', edit_btn: '✏️ Edit', next_lobby: 'Next lobby {time}', closes: 'Closes {time}', unset_state: 'Unset · no time yet',
-            wait: 'Wait after close', hours: 'h', minutes: 'min', cycle: 'One run = {time}', minutes_unit: 'min',
+            wait: 'Wait after close', hours: 'h', minutes: 'min', cycle: 'One run = {time}', minutes_unit: 'min', cycle_both: 'Lobby to lobby · spawned {spawned} · not spawned {skipped}', wait_hint: 'When the boss spawned: from the close until the next lobby opens.', skip_gap: 'Not spawned: next lobby after', skip_hint: 'When the boss did not spawn (❌ or no press): from this lobby to the next lobby. Adjust it to what the game shows.',
             lobby_clock: 'Lobby opens (time)', lobby_clock_hint: 'Type the lobby time shown in the game (HH:MM). The nearest day is picked for you. Leave it as it is to keep the current run.',
             add_clock_hint: 'Optional: the time a lobby opened or will open (HH:MM). Leave empty and set it later with 🕒 on the boss row.',
             marks_hint: 'Use ✅ Spawned / ❌ Not spawned / 🕒 Adjust time on the boss row in the dashboard.'
@@ -51,12 +51,12 @@
             saved: 'บันทึกแล้ว', error: 'บันทึกไม่สำเร็จ', unset_confirm: 'Unset {name}? ตัวจับเวลาจะหยุดทุกหน้าจอ',
             phase_LOBBY: 'ล็อบบี้', phase_OPEN: 'เปิดอยู่', phase_CLOSING: 'กำลังปิด', phase_CLOSED: 'ปิดอยู่', phase_null: 'Unset',
             next: 'เริ่ม {start} · ปิด {close}', durations: 'ชื่อ โอกาส และช่วงเวลา', color: '🎨 สีตัวอักษรบอส', custom: 'เลือกเอง',
-            spawned: '✅ เกิด', not_spawned: '❌ ไม่เกิด', adjust: '🕒 ปรับเวลา', mark_hint: 'ใช้กับรอบที่ขึ้น NOW (หรือรอบที่เพิ่งปิด) เกิด: ค้าง NOW พร้อมนับถอยหลังถึงเวลาปิด ไม่ว่าเกิด ไม่เกิด หรือไม่กด ล็อบบี้รอบถัดไปเปิด 6 ชม. หลังเวลาปิดรอบนี้',
+            spawned: '✅ เกิด', not_spawned: '❌ ไม่เกิด', adjust: '🕒 ปรับเวลา', mark_hint: 'ใช้กับรอบที่ขึ้น NOW (หรือรอบที่เพิ่งปิด) เกิด: ค้าง NOW พร้อมนับถอยหลังถึงเวลาปิด ไม่เกิดหรือไม่กด: ล็อบบี้รอบถัดไปใช้ระยะ ไม่เกิด ที่ตั้งไว้ในแก้ไข',
             not_spawned_confirm: '{name} ไม่เกิดใช่ไหม? รอบถัดไปจะเริ่ม {time}',
-            row_not_spawned_confirm: 'รอบนี้ริฟท์ไม่เกิดใช่ไหม? ดันยังนับเวลาจนปิดตามปกติ ล็อบบี้รอบถัดไปเปิด 6 ชม. หลังเวลาปิด',
+            row_not_spawned_confirm: 'รอบนี้ริฟท์ไม่เกิดใช่ไหม? ล็อบบี้รอบถัดไปจะใช้ระยะ ไม่เกิด ที่ตั้งไว้ (ตั้งค่า → Rift → แก้ไข)',
             row_saved: 'บันทึกแล้ว · รอบถัดไปเริ่ม {time}', row_nothing: 'ตอนนี้ยังไม่มีรอบให้กด', cancel: 'ยกเลิก', adjust_title: '🕒 ปรับเวลา',
             add_btn: '+ เพิ่มบอสริฟท์', add_title: '➕ เพิ่มบอสริฟท์', edit_btn: '✏️ แก้ไข', next_lobby: 'ล็อบบี้ถัดไป {time}', closes: 'ปิด {time}', unset_state: 'Unset · ยังไม่ได้ใส่เวลา',
-            wait: 'พักหลังปิด', hours: 'ชม.', minutes: 'นาที', cycle: '1 รอบ = {time}', minutes_unit: 'นาที',
+            wait: 'พักหลังปิด', hours: 'ชม.', minutes: 'นาที', cycle: '1 รอบ = {time}', minutes_unit: 'นาที', cycle_both: 'ล็อบบี้ถึงล็อบบี้ · เกิด {spawned} · ไม่เกิด {skipped}', wait_hint: 'ตอนบอสเกิด: นับจากเวลาปิด จนล็อบบี้รอบถัดไปเปิด', skip_gap: 'ไม่เกิด: ล็อบบี้ถัดไปห่าง', skip_hint: 'ตอนบอสไม่เกิด (กด ❌ หรือไม่มีใครกด): นับจากล็อบบี้รอบนี้ ถึงล็อบบี้รอบถัดไป ปรับตามที่เห็นในเกมได้',
             lobby_clock: 'เวลาเปิดล็อบบี้', lobby_clock_hint: 'ใส่เวลาล็อบบี้ตามในเกม (ชม.:นาที) ระบบเลือกวันที่ใกล้ที่สุดให้เอง ถ้าไม่แก้ รอบปัจจุบันคงเดิม',
             add_clock_hint: 'ไม่ใส่ก็ได้: เวลาที่ล็อบบี้เปิดหรือจะเปิด (ชม.:นาที) ใส่ทีหลังด้วยปุ่ม 🕒 ในแถวบอส',
             marks_hint: 'กด ✅ เกิด / ❌ ไม่เกิด / 🕒 ปรับเวลา ได้ที่แถวบอสในหน้าหลัก'
@@ -140,8 +140,19 @@
     // "7 h 06 min" / "7 ชม. 06 นาที"
     const hm = (total) => `${Math.floor(total / 60)} ${tr('hours')} ${pad(total % 60)} ${tr('minutes')}`;
 
-    // Lobby / play / closing in minutes; the long wait in hours + minutes (stored as cooldown_min).
-    // A live line shows one whole run, which is the same for Spawned and Not spawned.
+    // "Spawned: 7 h 06 min · Not spawned: 6 h 30 min" (lobby to lobby)
+    const cycleText = (d) => tr('cycle_both', { spawned: hm(RS.cycleMinutes(d)), skipped: hm(RS.skipMinutes(d)) });
+
+    // An hours + minutes pair stored as one minutes value (name_h / name_m).
+    const hoursMinutes = (label, name, total, hint) => h('div', { class: 'rp-wait' }, h('span', null, label),
+        h('div', { class: 'rp-grid' },
+            h('label', { class: 'rp-unit' }, h('input', { type: 'number', name: `${name}_h`, min: '0', max: '168', step: '1', value: Math.floor(total / 60), inputmode: 'numeric' }), tr('hours')),
+            h('label', { class: 'rp-unit' }, h('input', { type: 'number', name: `${name}_m`, min: '0', max: '59', step: '1', value: total % 60, inputmode: 'numeric' }), tr('minutes'))),
+        hint ? h('span', { class: 'rp-note' }, hint) : null);
+
+    // Lobby / play / closing in minutes; the two gaps in hours + minutes: the wait after the close when
+    // the boss spawned (cooldown_min) and the lobby-to-lobby gap when it did not (skip_min).
+    // A live line shows both lobby-to-lobby times.
     function durationFields(rift) {
         const r = { ...RS.DEFAULTS, ...(rift || {}) };
         const cycle = h('p', { class: 'rp-cycle' });
@@ -150,16 +161,14 @@
                 numberField(tr('lobby'), 'lobby_min', r.lobby_min),
                 numberField(tr('run'), 'run_min', r.run_min),
                 numberField(tr('closing'), 'closing_min', r.closing_min)),
-            h('div', { class: 'rp-wait' }, h('span', null, tr('wait')),
-                h('div', { class: 'rp-grid' },
-                    h('label', { class: 'rp-unit' }, h('input', { type: 'number', name: 'cooldown_h', min: '0', max: '168', step: '1', value: Math.floor(r.cooldown_min / 60), inputmode: 'numeric' }), tr('hours')),
-                    h('label', { class: 'rp-unit' }, h('input', { type: 'number', name: 'cooldown_m', min: '0', max: '59', step: '1', value: r.cooldown_min % 60, inputmode: 'numeric' }), tr('minutes')))),
+            hoursMinutes(tr('wait'), 'cooldown', r.cooldown_min, tr('wait_hint')),
+            hoursMinutes(tr('skip_gap'), 'skip', r.skip_min, tr('skip_hint')),
             cycle);
         function update() {
             const form = box.closest('form');
             if (!form) return;
             const d = readDurations(form);
-            cycle.textContent = Object.values(d).every(Number.isFinite) ? tr('cycle', { time: hm(RS.cycleMinutes(d)) }) : '';
+            cycle.textContent = Object.values(d).every(Number.isFinite) ? cycleText(d) : '';
         }
         queueMicrotask(update);
         return box;
@@ -171,7 +180,8 @@
             lobby_min: num('lobby_min'),
             run_min: num('run_min'),
             closing_min: num('closing_min'),
-            cooldown_min: num('cooldown_h') * 60 + num('cooldown_m')
+            cooldown_min: num('cooldown_h') * 60 + num('cooldown_m'),
+            skip_min: num('skip_h') * 60 + num('skip_m')
         };
     }
 
@@ -251,7 +261,7 @@
                 h('strong', { style: HEX.test(boss.color || '') ? `color:${boss.color}` : null }, boss.name,
                     h('span', { class: 'rp-loc' }, `${boss.location ? ` · ${boss.location}` : ''}${boss.chance_of_appearing ? ` · ${boss.chance_of_appearing}%` : ''}`)),
                 h('span', { class: `rp-phase rp-phase-${boss.rift_phase || 'none'}` }, tr(`phase_${boss.rift_phase || null}`))),
-            h('p', { class: 'rp-note' }, unset ? tr('unset_state') : nextLine(rift), ` · ${tr('cycle', { time: hm(RS.cycleMinutes(rift)) })}`),
+            h('p', { class: 'rp-note' }, unset ? tr('unset_state') : nextLine(rift), ` · ${cycleText(rift)}`),
             h('div', { class: 'rp-grid' },
                 h('button', { type: 'button', class: 'rp-btn', onclick: () => editDialog(boss) }, tr('edit_btn'))));
     }

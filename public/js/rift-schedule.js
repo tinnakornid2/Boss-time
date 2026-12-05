@@ -2,16 +2,17 @@
 // A rift has no kill time. Admin enters either the open (start) time or the actual close time of
 // one run; every later run is derived from that single anchor, so nothing is written on a timer.
 // One run: LOBBY (lobby_min) -> OPEN (run_min) -> CLOSING (closing_min) -> CLOSED (cooldown_min).
-// Game rule (owner's sheet history, 2026-12-02..04): every run goes through lobby, play and closing
-// whether the boss appears or not, and the next lobby opens cooldown_min after the close. So runs are
-// lobby + run + closing + cooldown apart (7 h 06 min for Maluk), Spawned or Not spawned alike.
-// Spawned and Not spawned differ only in display: only Spawned (confirmed) pins NOW until the close.
+// Game rule (owner's sheet history 2026-12-02..05): after a run where the boss spawned, the next lobby
+// opens cooldown_min after the close (Maluk 7 h 06 min lobby to lobby). After a run where it did not
+// spawn the gap is shorter and Admin sets it: skip_min, lobby to lobby (owner's choice, default 6 h 30).
+// The game adds a random few to ~30 minutes, so Admin corrects with the real lobby time.
+// A run nobody marks counts as Not spawned. Only Spawned (confirmed) pins NOW until the close.
 (function (root) {
     'use strict';
 
     const MINUTE = 60 * 1000;
-    const DEFAULTS = Object.freeze({ lobby_min: 5, run_min: 60, closing_min: 1, cooldown_min: 360 });
-    const LIMITS = Object.freeze({ lobby_min: [0, 120], run_min: [1, 1440], closing_min: [0, 120], cooldown_min: [0, 10080] });
+    const DEFAULTS = Object.freeze({ lobby_min: 5, run_min: 60, closing_min: 1, cooldown_min: 360, skip_min: 390 });
+    const LIMITS = Object.freeze({ lobby_min: [0, 120], run_min: [1, 1440], closing_min: [0, 120], cooldown_min: [0, 10080], skip_min: [0, 10080] });
 
     const isRift = (boss) => Boolean(boss && boss.kind === 'rift');
 
@@ -51,13 +52,15 @@
         const runMs = d.run_min * MINUTE;
         const closingMs = d.closing_min * MINUTE;
         const spanMs = runMs + closingMs;
-        // Lobby to lobby (and start to start) for every run: the next lobby opens cooldown_min after a close.
-        const stepMs = lobbyMs + spanMs + d.cooldown_min * MINUTE;
-        // A skipped run (Not spawned) is stored with close_at = its real close, like any other run;
-        // the skip flag only stops it from being shown again.
+        // Lobby to lobby after a run that did not spawn (marked ❌ or nobody marked); never shorter
+        // than one whole run, so two runs never overlap.
+        const stepMs = Math.max(d.skip_min * MINUTE, lobbyMs + spanMs);
+        // A skipped run (❌) is stored with close_at = its real close; the skip flag says it did not
+        // spawn, so the run after it is stepMs after its start. The anchored run otherwise spawned
+        // (an entered time or ✅): the next lobby opens cooldown_min after its close.
         const skipped = rift.skip === true;
         const anchorStart = closeMs - spanMs;
-        const firstStart = closeMs + d.cooldown_min * MINUTE + lobbyMs;
+        const firstStart = skipped ? anchorStart + stepMs : closeMs + d.cooldown_min * MINUTE + lobbyMs;
         let k;
         let startAt;
         if (!skipped && nowMs < closeMs) {
@@ -149,6 +152,12 @@
         return d.lobby_min + d.run_min + d.closing_min + d.cooldown_min;
     }
 
+    // Minutes from one lobby to the next after a run that did not spawn (never shorter than one run).
+    function skipMinutes(rift) {
+        const d = durations(rift);
+        return Math.max(d.skip_min, d.lobby_min + d.run_min + d.closing_min);
+    }
+
     function cleanDurations(rift) {
         const out = normalizeRift({ open_at: null }, rift);
         delete out.skip;
@@ -156,8 +165,8 @@
         return out;
     }
 
-    // Not spawned (the boss did not appear): the run still had its lobby, play and closing, so the
-    // next lobby opens cooldown_min after this run's close, the same as after Spawned.
+    // Not spawned (the boss did not appear): stored with the run's real close and skip: true, so the
+    // next lobby opens skip_min after this run's lobby.
     function skipRun(rift, nowMs) {
         const startMs = markedRunStart(rift, nowMs);
         if (startMs === null) return null;
@@ -191,7 +200,7 @@
         const s = riftState(rift, nowMs);
         const base = {
             ...boss,
-            interval: d.lobby_min + d.run_min + d.closing_min + d.cooldown_min, // lobby to lobby, Spawned or not
+            interval: skipMinutes(rift), // lobby to lobby when nobody marks a run
             last_kill_time: null,
             auto_advanced: false,
             post_maintenance: false,
@@ -221,7 +230,7 @@
         return bosses.map(boss => projectRift(boss, nowMs));
     }
 
-    const api = { DEFAULTS, isRift, riftState, normalizeRift, projectRift, projectBosses, skipRun, confirmRun, openAtFromLobby, lobbyFromClock, cycleMinutes };
+    const api = { DEFAULTS, isRift, riftState, normalizeRift, projectRift, projectBosses, skipRun, confirmRun, openAtFromLobby, lobbyFromClock, cycleMinutes, skipMinutes };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     if (root) root.RiftSchedule = api;
 })(typeof window !== 'undefined' ? window : globalThis);

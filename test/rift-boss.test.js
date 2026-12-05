@@ -19,7 +19,7 @@ test('a projected rift shows the lobby as next_spawn and is not pinned before th
     assert.equal(b.next_spawn, iso(at('09:55')));
     assert.equal(b.pinned_alive, false);
     assert.equal(b.rift_phase, 'CLOSED');
-    assert.equal(b.interval, 426, 'lobby to lobby, Spawned or not: 5 + 60 + 1 + 360');
+    assert.equal(b.interval, 390, 'lobby to lobby when nobody marks a run (skip_min)');
     assert.equal(b.last_kill_time, null, 'a rift has no kill');
 });
 
@@ -259,7 +259,7 @@ test('font color pickers in Settings never change the shared invasion color', ()
 });
 
 
-test('Not spawned on a rift: the run still closes, next lobby is its close + cooldown, alert cleared, a repeat press is refused', async () => {
+test('Not spawned on a rift: next lobby is this lobby + skip_min, alert cleared, a repeat press is refused', async () => {
     await withServer(async (base) => {
         const startAt = Date.now() - 20 * MIN;
         const created = (await (await send(base, 'POST', '/bosses', 'admin', { name: 'Rift H', kind: 'rift', rift: { open_at: iso(startAt) } })).json()).boss;
@@ -272,7 +272,7 @@ test('Not spawned on a rift: the run still closes, next lobby is its close + coo
         assert.equal(stored.pre_spawned, false);
         assert.equal(stored.next_spawn, null);
         const seen = db.getBosses().find(b => b.id === created.id);
-        assert.equal(Date.parse(seen.rift_lobby_at), Date.parse(stored.rift.close_at) + 360 * MIN);
+        assert.equal(Date.parse(seen.rift_lobby_at), startAt - 5 * MIN + 390 * MIN);
         assert.equal(seen.pinned_alive, false);
         assert.equal((await send(base, 'PUT', '/bosses/' + created.id, 'admin', { not_spawned: true })).status, 409);
     });
