@@ -26,15 +26,15 @@
             saved: 'Saved', error: 'Not saved', unset_confirm: 'Unset {name}? Its timer stops on every screen.',
             phase_LOBBY: 'Lobby', phase_OPEN: 'Open', phase_CLOSING: 'Closing', phase_CLOSED: 'Closed', phase_null: 'Unset',
             next: 'Start {start} · close {close}', durations: 'Name, chance and timeline', color: 'Font color', custom: 'Custom',
-            spawned: '✅ Spawned', not_spawned: '❌ Not spawned', adjust: '🕒 Adjust time', mark_hint: 'For the run showing NOW (or the one that just closed). Spawned: NOW stays with a countdown to the close. Not spawned or no press: the next lobby uses the Not spawned gap set in Edit.',
-            not_spawned_confirm: '{name} did not spawn? The next start moves to {time}.',
-            row_not_spawned_confirm: 'Did this rift NOT spawn? The next lobby uses the Not spawned gap (set in Settings → Rift → Edit).',
+            spawned: '✅ Opened', not_spawned: '❌ Not opened', adjust: '🕒 Adjust time', mark_hint: 'For the run showing NOW (or the one that just closed). Opened: NOW stays with a countdown to the close. Not opened or no press: the next lobby uses the Not opened gap set in Edit.',
+            not_spawned_confirm: '{name} did not open? The next start moves to {time}.',
+            row_not_spawned_confirm: 'Did this dungeon NOT open? The next lobby uses the Not opened gap (set in Settings → Rift → Edit).',
             row_saved: 'Saved · next start {time}', row_nothing: 'No run to mark right now', cancel: 'Cancel', adjust_title: '🕒 Adjust time',
             add_btn: '+ Add rift boss', add_title: '➕ Add rift boss', edit_btn: '✏️ Edit', next_lobby: 'Next lobby {time}', closes: 'Closes {time}', unset_state: 'Unset · no time yet',
-            wait: 'Wait after close', hours: 'h', minutes: 'min', cycle: 'One run = {time}', minutes_unit: 'min', cycle_both: 'Lobby to lobby · spawned {spawned} · not spawned {skipped}', wait_hint: 'When the boss spawned: from the close until the next lobby opens.', skip_gap: 'Not spawned: next lobby after', skip_hint: 'When the boss did not spawn (❌ or no press): from this lobby to the next lobby. Adjust it to what the game shows.',
+            wait: 'Wait after close', hours: 'h', minutes: 'min', cycle: 'One run = {time}', minutes_unit: 'min', cycle_both: 'Lobby to lobby · opened {spawned} · not opened {skipped}', wait_hint: 'When the dungeon opened: from the close until the next lobby opens.', skip_gap: 'Not opened: next lobby after', skip_hint: 'When the dungeon did not open (❌ or no press): from that lobby time to the next lobby. Adjust it to what the game shows.',
             lobby_clock: 'Lobby opens (time)', lobby_clock_hint: 'Type the lobby time shown in the game (HH:MM). The nearest day is picked for you. Leave it as it is to keep the current run.',
             add_clock_hint: 'Optional: the time a lobby opened or will open (HH:MM). Leave empty and set it later with 🕒 on the boss row.',
-            marks_hint: 'Use ✅ Spawned / ❌ Not spawned / 🕒 Adjust time on the boss row in the dashboard.'
+            marks_hint: 'Use ✅ Opened / ❌ Not opened / 🕒 Adjust time on the boss row in the dashboard.'
         },
         th: {
             title: 'ดันเจี้ยนริฟท์', add: 'เพิ่มบอสริฟท์', name: 'ชื่อบอส',
