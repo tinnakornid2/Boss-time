@@ -19,7 +19,7 @@ test('a projected rift shows the lobby as next_spawn and is not pinned before th
     assert.equal(b.next_spawn, iso(at('09:55')));
     assert.equal(b.pinned_alive, false);
     assert.equal(b.rift_phase, 'CLOSED');
-    assert.equal(b.interval, 390, 'lobby to lobby when nobody marks a run (skip_min)');
+    assert.equal(b.interval, 360, 'lobby to lobby when nobody marks a run (skip_min)');
     assert.equal(b.last_kill_time, null, 'a rift has no kill');
 });
 
@@ -272,7 +272,7 @@ test('Not spawned on a rift: next lobby is this lobby + skip_min, alert cleared,
         assert.equal(stored.pre_spawned, false);
         assert.equal(stored.next_spawn, null);
         const seen = db.getBosses().find(b => b.id === created.id);
-        assert.equal(Date.parse(seen.rift_lobby_at), startAt - 5 * MIN + 390 * MIN);
+        assert.equal(Date.parse(seen.rift_lobby_at), startAt - 5 * MIN + 360 * MIN);
         assert.equal(seen.pinned_alive, false);
         assert.equal((await send(base, 'PUT', '/bosses/' + created.id, 'admin', { not_spawned: true })).status, 409);
     });

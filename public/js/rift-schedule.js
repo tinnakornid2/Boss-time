@@ -4,14 +4,14 @@
 // One run: LOBBY (lobby_min) -> OPEN (run_min) -> CLOSING (closing_min) -> CLOSED (cooldown_min).
 // Game rule (owner's sheet history 2026-12-02..05): after a run where the boss spawned, the next lobby
 // opens cooldown_min after the close (Maluk 7 h 06 min lobby to lobby). After a run where it did not
-// spawn the gap is shorter and Admin sets it: skip_min, lobby to lobby (owner's choice, default 6 h 30).
+// spawn the gap is shorter and Admin sets it: skip_min, lobby to lobby (owner's choice 2026-12-05: default 6 h).
 // The game adds a random few to ~30 minutes, so Admin corrects with the real lobby time.
 // A run nobody marks counts as Not spawned. Only Spawned (confirmed) pins NOW until the close.
 (function (root) {
     'use strict';
 
     const MINUTE = 60 * 1000;
-    const DEFAULTS = Object.freeze({ lobby_min: 5, run_min: 60, closing_min: 1, cooldown_min: 360, skip_min: 390 });
+    const DEFAULTS = Object.freeze({ lobby_min: 5, run_min: 60, closing_min: 1, cooldown_min: 360, skip_min: 360 });
     const LIMITS = Object.freeze({ lobby_min: [0, 120], run_min: [1, 1440], closing_min: [0, 120], cooldown_min: [0, 10080], skip_min: [0, 10080] });
 
     const isRift = (boss) => Boolean(boss && boss.kind === 'rift');
