@@ -373,3 +373,15 @@ test('Edit and 🕒 have the play time left field; it wins over the lobby time',
     assert.match(src, /if \(fromRemaining\) \{\s+body\.rift = \{ \.\.\.durations, \.\.\.fromRemaining \};/);
     assert.match(src, /remaining: 'เวลาเล่นที่เหลือ \(ในเกม\)'/);
 });
+test('play time left field reads 00:00 and digits slide in from the right (owner idea)', () => {
+    const src = require('node:fs').readFileSync('public/js/rift-panel.js', 'utf8');
+    const fn = src.match(/function maskRemaining\(value\) \{[\s\S]*?\n    \}/)[0];
+    const mask = new Function(`${fn};return maskRemaining`)();
+    assert.equal(mask('00:001'), '00:01');
+    assert.equal(mask('00:0010'), '00:10');
+    assert.equal(mask('00:01022'), '10:22', 'typing 1 0 2 2');
+    assert.equal(mask('10:2'), '01:02', 'backspace shifts back');
+    assert.equal(mask('10.22'), '10:22', 'pasted with a dot');
+    assert.match(src, /name: 'remaining', value: '00:00'/);
+    assert.match(src, /if \(!value \|\| value === '00:00'\) \{ preview\.textContent = ''; return; \}/, '00:00 means nothing typed');
+});

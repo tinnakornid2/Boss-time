@@ -36,7 +36,7 @@
             add_clock_hint: 'Optional: the time a lobby opened or will open (HH:MM). Leave empty and set it later with 🕒 on the boss row.',
             marks_hint: 'Use ✅ Opened / ❌ Not opened / 🕒 Adjust time on the boss row in the dashboard.',
             hook_seen: '📱 PURPLE notified {notified} · lobby {lobby}', hook_use: 'Use this time',
-            remaining: 'Play time left (in game)', remaining_preview: '→ lobby {lobby} · close {close} (counts as opened)', remaining_bad: 'Type it like the game: 42:10 or 42.10 (min:sec) or 42',
+            remaining: 'Play time left (in game)', remaining_preview: '→ lobby {lobby} · close {close} (counts as opened)', remaining_bad: 'Up to the play time (e.g. 42:10)',
             hook_title: 'Auto-mark from PURPLE notifications', hook_on: 'On', hook_off: 'Off', hook_hint: 'Optional. When on, an Android emulator that sees the PURPLE notification «Maluk rift has appeared» marks the rift ✅ Opened by itself (lobby = 1 min before the notification). Off: those signals are ignored. You can always press ✅ / ❌ / 🕒 yourself.'
         },
         th: {
@@ -64,7 +64,7 @@
             add_clock_hint: 'ไม่ใส่ก็ได้: เวลาที่ล็อบบี้เปิดหรือจะเปิด (ชม.:นาที) ใส่ทีหลังด้วยปุ่ม 🕒 ในแถวบอส',
             marks_hint: 'กด ✅ เกิด / ❌ ไม่เกิด / 🕒 ปรับเวลา ได้ที่แถวบอสในหน้าหลัก',
             hook_seen: '📱 PURPLE แจ้งเตือน {notified} · ล็อบบี้ {lobby}', hook_use: 'ใช้เวลานี้',
-            remaining: 'เวลาเล่นที่เหลือ (ในเกม)', remaining_preview: '→ ล็อบบี้ {lobby} · ปิด {close} (นับเป็นดันเปิด)', remaining_bad: 'พิมพ์แบบในเกม: 42:10 หรือ 42.10 (นาที:วินาที) หรือ 42',
+            remaining: 'เวลาเล่นที่เหลือ (ในเกม)', remaining_preview: '→ ล็อบบี้ {lobby} · ปิด {close} (นับเป็นดันเปิด)', remaining_bad: 'ไม่เกินเวลาเล่น (เช่น 42:10)',
             hook_title: 'ตั้งดันเปิดอัตโนมัติจากแจ้งเตือน PURPLE', hook_on: 'เปิด', hook_off: 'ปิด', hook_hint: 'ระบบเสริม ใช้หรือไม่ใช้ก็ได้ เมื่อเปิด Android จำลองที่เห็นแจ้งเตือน PURPLE «รอยแยกปราสาทของมัลลุคได้ปรากฏ» จะตั้งดันเปิด ✅ ให้เอง (ล็อบบี้ = 1 นาทีก่อนแจ้งเตือน) เมื่อปิด ระบบไม่สนสัญญาณนี้ ยังกด ✅ / ❌ / 🕒 เองได้เสมอ'
         }
     };
@@ -393,6 +393,7 @@
             #rift-panel .rp-swatch[aria-pressed=true]{outline:2px solid #fff;outline-offset:1px}
             #rift-panel .rp-custom{width:26px;height:20px;padding:0;border:1px solid #3f3f46;border-radius:5px;background:none;cursor:pointer}
             #rift-panel .rp-row{gap:6px}
+            #rift-panel input.rp-mmss{font:600 16px ui-monospace,Consolas,monospace!important;letter-spacing:1px;text-align:center;max-width:120px}
             #rift-panel .rp-hookline{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border-radius:8px;background:rgba(124,58,237,.15);border:1px solid rgba(124,58,237,.45);font-size:11px;color:#ddd6fe}
             #rift-panel .rp-hook{cursor:pointer}
             #rift-panel .rp-hook-row{display:flex;align-items:center;gap:8px}
@@ -468,12 +469,27 @@
 
     // "Play time left" read from the game's countdown (e.g. 42:10). The run is worked out from it
     // and counts as opened. A live line shows the lobby and close it gives.
+    // The field always reads MM:SS (starts at 00:00, owner's idea): typed digits slide in from the
+    // right like a timer, so 1 0 2 2 gives 00:01 → 00:10 → 01:02 → 10:22. The colon stays put.
+    function maskRemaining(value) {
+        const digits = String(value || '').replace(/\D/g, '').replace(/^0+/, '').slice(-4).padStart(4, '0');
+        return `${digits.slice(0, 2)}:${digits.slice(2)}`;
+    }
+
     function remainingField(say, getRift) {
         const preview = h('span', { class: 'rp-note' });
-        const input = h('input', { name: 'remaining', placeholder: '42:10', inputmode: 'numeric', autocomplete: 'off', oninput: () => update() });
+        const input = h('input', {
+            name: 'remaining', value: '00:00', inputmode: 'numeric', autocomplete: 'off', class: 'rp-mmss',
+            oninput: () => {
+                input.value = maskRemaining(input.value);
+                input.setSelectionRange(input.value.length, input.value.length); // keep typing at the end
+                update();
+            },
+            onfocus: () => setTimeout(() => input.setSelectionRange(input.value.length, input.value.length), 0)
+        });
         function update() {
             const value = input.value.trim();
-            if (!value) { preview.textContent = ''; return; }
+            if (!value || value === '00:00') { preview.textContent = ''; return; }
             const rift = getRift();
             const ms = RS.parseRemaining(value, rift);
             if (ms === null) { preview.textContent = say('remaining_bad'); return; }
