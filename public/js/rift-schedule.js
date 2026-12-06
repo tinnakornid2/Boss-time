@@ -136,7 +136,8 @@
     // "Play time left" as the game shows it: "42" (minutes), "42:10" (min:sec) or "0:42:10"
     // (h:min:sec). Milliseconds, or null for an empty or bad value (more than one whole run).
     function parseRemaining(text, rift) {
-        const raw = String(text || '').trim();
+        // "10.22" or "10 22" work like "10:22" (owner types with a dot).
+        const raw = String(text || '').trim().replace(/[.\s]+/g, ':');
         if (!raw) return null;
         const parts = raw.split(':');
         if (parts.length > 3 || !parts.every(p => /^\d{1,3}$/.test(p))) return null;

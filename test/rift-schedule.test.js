@@ -345,6 +345,8 @@ test('play time left as the game shows it: 42, 42:10 or 0:42:10; the run is work
     assert.equal(parseRemaining('42', DEFAULTS), 42 * MIN);
     assert.equal(parseRemaining('42:10', DEFAULTS), 42 * MIN + 10000);
     assert.equal(parseRemaining('0:42:10', DEFAULTS), 42 * MIN + 10000);
+    assert.equal(parseRemaining('10.22', DEFAULTS), 10 * MIN + 22000, 'a dot works like a colon');
+    assert.equal(parseRemaining('0.10.22', DEFAULTS), 10 * MIN + 22000);
     assert.equal(parseRemaining('', DEFAULTS), null);
     assert.equal(parseRemaining('61', DEFAULTS), null, 'more than one play time');
     assert.equal(parseRemaining('42:75', DEFAULTS), null);
