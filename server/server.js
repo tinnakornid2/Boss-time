@@ -2324,6 +2324,59 @@ app.post('/api/report/after-log', async (req, res) => {
     }
 });
 
+// POST /api/rift/opened -> a phone or emulator that sees the game's "rift has appeared"
+// notification (PURPLE app, forwarded by MacroDroid) marks the rift as opened, the same as
+// Admin pressing ✅ with the lobby time. Authenticated by RIFT_HOOK_SECRET (header
+// x-rift-hook-secret), not a session. The notification arrives 1–2 minutes after the lobby
+// opens, so the lobby is set delay_min (default 1) before the request. A repeat notification
+// for a run that is already marked opened within 20 minutes writes nothing.
+function hasValidRiftHookSecret(req) {
+    const expected = String(process.env.RIFT_HOOK_SECRET || '');
+    const provided = String(req.headers['x-rift-hook-secret'] || '');
+    if (!expected || !provided) return false;
+    const a = crypto.createHash('sha256').update(expected).digest();
+    const b = crypto.createHash('sha256').update(provided).digest();
+    return crypto.timingSafeEqual(a, b);
+}
+
+const RIFT_HOOK_DUPLICATE_MS = 20 * 60 * 1000;
+
+function riftHookTarget(body) {
+    // Stored (not projected) rift bosses; the projection is only for display.
+    const rifts = db.getBosses().filter(RiftSchedule.isRift).map(b => db.getBoss(b.id)).filter(Boolean);
+    const id = body && body.boss_id !== undefined ? Number(body.boss_id) : null;
+    if (id !== null) return rifts.find(b => Number(b.id) === id) || null;
+    return rifts.length === 1 ? rifts[0] : null;
+}
+
+app.post('/api/rift/opened', async (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (!process.env.RIFT_HOOK_SECRET) return res.status(503).json({ success: false, message: 'Rift hook is not configured' });
+    if (!hasValidRiftHookSecret(req)) return res.status(401).json({ success: false, message: 'Invalid hook secret' });
+    if (process.env.VERCEL && !db.isCloudDataReady()) return res.status(503).json({ success: false, message: 'Data not ready' });
+    const boss = riftHookTarget(req.body || {});
+    if (!boss) return res.status(404).json({ success: false, message: 'Rift boss not found: send boss_id' });
+    const delay = Number(req.body && req.body.delay_min);
+    const delayMin = Number.isFinite(delay) ? Math.max(0, Math.min(10, delay)) : 1;
+    const now = Date.now();
+    const lobbyMs = Math.floor((now - delayMin * 60 * 1000) / 60000) * 60000;
+    const current = RiftSchedule.riftState(boss.rift || {}, now);
+    if (current && boss.rift && boss.rift.confirmed === true && current.k === 0 && Math.abs(current.lobbyAt - lobbyMs) <= RIFT_HOOK_DUPLICATE_MS) {
+        return res.json({ success: true, unchanged: true, lobby_at: new Date(current.lobbyAt).toISOString() });
+    }
+    try {
+        const openAt = RiftSchedule.openAtFromLobby(new Date(lobbyMs).toISOString(), boss.rift || {});
+        const rift = { ...RiftSchedule.normalizeRift({ open_at: openAt }, boss.rift || {}), confirmed: true };
+        const updates = { rift, kind: 'rift', is_invasion: false, pinned_alive: false };
+        clearPreSpawnAlert(updates);
+        await db.updateBoss(boss.id, updates);
+        return res.json({ success: true, boss_id: boss.id, lobby_at: new Date(lobbyMs).toISOString() });
+    } catch (e) {
+        console.error('[Rift hook] failed:', e?.message || e);
+        return res.status(500).json({ success: false, message: 'Rift hook failed' });
+    }
+});
+
 app.use(requireSession);
 app.use(requireSameOrigin);
 
