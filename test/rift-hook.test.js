@@ -7,6 +7,8 @@ const { riftState } = require('../public/js/rift-schedule');
 
 const MIN = 60 * 1000;
 const SECRET = 'test-rift-hook-secret';
+const cookie = (role) => `boss_session=${app.createSession(role)}`;
+const setHook = (base, role, enabled) => fetch(`${base}/settings/rift-hook`, { method: 'PUT', headers: { Cookie: cookie(role), 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ enabled }) });
 
 async function withServer(fn) {
     const server = app.listen(0);
@@ -44,6 +46,7 @@ test('rift hook: refused without the env secret, with no header or a wrong secre
 
 test('rift hook: marks the rift opened with the lobby 1 minute before the notification; a repeat writes nothing', async () => {
     process.env.RIFT_HOOK_SECRET = SECRET;
+    await db.updateSettings({ riftHookEnabled: true });
     const created = await db.createBoss({ name: 'Hook Rift', location: 'Test', kind: 'rift', rift: { lobby_min: 5, run_min: 60, closing_min: 1, cooldown_min: 360, skip_min: 360 } });
     await db.updateBoss(created.id, { pre_spawned: true, pre_spawn_expires_at: new Date(Date.now() + MIN).toISOString(), alerted_by: 'admin' });
     await withServer(async (base) => {
@@ -69,6 +72,7 @@ test('rift hook: marks the rift opened with the lobby 1 minute before the notifi
 
 test('rift hook: unknown boss id is refused and normal bosses are never touched', async () => {
     process.env.RIFT_HOOK_SECRET = SECRET;
+    await db.updateSettings({ riftHookEnabled: true });
     const normal = db.getBosses().find(b => b.kind !== 'rift');
     await withServer(async (base) => {
         assert.equal((await hook(base, { boss_id: 987654 })).status, 404);
@@ -78,6 +82,7 @@ test('rift hook: unknown boss id is refused and normal bosses are never touched'
 
 test('rift hook: a delay_min of 2 puts the lobby two minutes back, capped at 10', async () => {
     process.env.RIFT_HOOK_SECRET = SECRET;
+    await db.updateSettings({ riftHookEnabled: true });
     const created = await db.createBoss({ name: 'Hook Rift Delay', location: 'Test', kind: 'rift', rift: {} });
     await withServer(async (base) => {
         const before = Date.now();
@@ -92,4 +97,34 @@ test('rift hook sits before the session check (no login cookie needed) and uses 
     assert.ok(src.indexOf("app.post('/api/rift/opened'") < src.indexOf('app.use(requireSession);'));
     assert.match(src, /process\.env\.RIFT_HOOK_SECRET/);
     assert.match(src, /req\.headers\['x-rift-hook-secret'\]/);
+});
+
+test('rift hook is an optional helper: off by default, Admin switches it, off means ignored with no write', async () => {
+    process.env.RIFT_HOOK_SECRET = SECRET;
+    await db.updateSettings({ riftHookEnabled: false });
+    const created = await db.createBoss({ name: 'Hook Rift Switch', location: 'Test', kind: 'rift', rift: {} });
+    await withServer(async (base) => {
+        const revision = db.getDataRevision();
+        const off = await (await hook(base, { boss_id: created.id })).json();
+        assert.equal(off.ignored, true);
+        assert.equal(db.getDataRevision(), revision, 'nothing written while off');
+        assert.ok(!db.getBoss(created.id).rift.open_at, 'no time set while off');
+
+        assert.equal((await setHook(base, 'member', true)).status, 403, 'members cannot switch it');
+        assert.equal((await setHook(base, 'admin', 'yes')).status, 400);
+        assert.equal((await setHook(base, 'admin', true)).status, 200);
+        assert.equal(db.getSettings().riftHookEnabled, true);
+        const poll = await (await fetch(`${base}/poll`, { headers: { Cookie: cookie('member'), Accept: 'application/json' } })).json();
+        assert.equal(poll.riftHookEnabled, true, 'every screen sees the switch');
+
+        const before = db.getDataRevision();
+        assert.equal((await setHook(base, 'admin', true)).status, 200);
+        assert.equal(db.getDataRevision(), before, 'an unchanged switch writes nothing');
+
+        const on = await (await hook(base, { boss_id: created.id })).json();
+        assert.equal(on.success, true);
+        assert.notEqual(on.ignored, true);
+        assert.equal(db.getBoss(created.id).rift.confirmed, true);
+    });
+    await db.updateSettings({ riftHookEnabled: false });
 });

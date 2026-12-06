@@ -34,7 +34,8 @@
             wait: 'Wait after close', hours: 'h', minutes: 'min', cycle: 'One run = {time}', minutes_unit: 'min', cycle_both: 'Lobby to lobby · opened {spawned} · not opened {skipped}', wait_hint: 'When the dungeon opened: from the close until the next lobby opens.', skip_gap: 'Not opened: next lobby after', skip_hint: 'When the dungeon did not open (❌ or no press): from that lobby time to the next lobby. Adjust it to what the game shows.',
             lobby_clock: 'Lobby opens (time)', lobby_clock_hint: 'Type the lobby time shown in the game (HH:MM). The nearest day is picked for you. Leave it as it is to keep the current run.',
             add_clock_hint: 'Optional: the time a lobby opened or will open (HH:MM). Leave empty and set it later with 🕒 on the boss row.',
-            marks_hint: 'Use ✅ Opened / ❌ Not opened / 🕒 Adjust time on the boss row in the dashboard.'
+            marks_hint: 'Use ✅ Opened / ❌ Not opened / 🕒 Adjust time on the boss row in the dashboard.',
+            hook_title: 'Auto-mark from PURPLE notifications', hook_on: 'On', hook_off: 'Off', hook_hint: 'Optional. When on, an Android emulator that sees the PURPLE notification «Maluk rift has appeared» marks the rift ✅ Opened by itself (lobby = 1 min before the notification). Off: those signals are ignored. You can always press ✅ / ❌ / 🕒 yourself.'
         },
         th: {
             title: 'ดันเจี้ยนริฟท์', add: 'เพิ่มบอสริฟท์', name: 'ชื่อบอส',
@@ -59,7 +60,8 @@
             wait: 'พักหลังปิด', hours: 'ชม.', minutes: 'นาที', cycle: '1 รอบ = {time}', minutes_unit: 'นาที', cycle_both: 'ล็อบบี้ถึงล็อบบี้ · เกิด {spawned} · ไม่เกิด {skipped}', wait_hint: 'ตอนบอสเกิด: นับจากเวลาปิด จนล็อบบี้รอบถัดไปเปิด', skip_gap: 'ไม่เกิด: ล็อบบี้ถัดไปห่าง', skip_hint: 'ตอนบอสไม่เกิด (กด ❌ หรือไม่มีใครกด): นับจากล็อบบี้รอบนี้ ถึงล็อบบี้รอบถัดไป ปรับตามที่เห็นในเกมได้',
             lobby_clock: 'เวลาเปิดล็อบบี้', lobby_clock_hint: 'ใส่เวลาล็อบบี้ตามในเกม (ชม.:นาที) ระบบเลือกวันที่ใกล้ที่สุดให้เอง ถ้าไม่แก้ รอบปัจจุบันคงเดิม',
             add_clock_hint: 'ไม่ใส่ก็ได้: เวลาที่ล็อบบี้เปิดหรือจะเปิด (ชม.:นาที) ใส่ทีหลังด้วยปุ่ม 🕒 ในแถวบอส',
-            marks_hint: 'กด ✅ เกิด / ❌ ไม่เกิด / 🕒 ปรับเวลา ได้ที่แถวบอสในหน้าหลัก'
+            marks_hint: 'กด ✅ เกิด / ❌ ไม่เกิด / 🕒 ปรับเวลา ได้ที่แถวบอสในหน้าหลัก',
+            hook_title: 'ตั้งดันเปิดอัตโนมัติจากแจ้งเตือน PURPLE', hook_on: 'เปิด', hook_off: 'ปิด', hook_hint: 'ระบบเสริม ใช้หรือไม่ใช้ก็ได้ เมื่อเปิด Android จำลองที่เห็นแจ้งเตือน PURPLE «รอยแยกปราสาทของมัลลุคได้ปรากฏ» จะตั้งดันเปิด ✅ ให้เอง (ล็อบบี้ = 1 นาทีก่อนแจ้งเตือน) เมื่อปิด ระบบไม่สนสัญญาณนี้ ยังกด ✅ / ❌ / 🕒 เองได้เสมอ'
         }
     };
     const lang = () => { try { return localStorage.getItem('tracker_lang') === 'th' ? 'th' : 'en'; } catch (_) { return 'en'; } };
@@ -94,6 +96,7 @@
     let bosses = [];
     let status = '';
     let sharedSounds = {};
+    let riftHookEnabled = false;
 
     async function api(method, url, body) {
         const res = await fetch(url, {
@@ -116,11 +119,25 @@
             if (!res.ok || json.notReady) throw new Error('not ready');
             bosses = (json.bosses || []).filter(RS.isRift);
             if (json.sharedSounds !== undefined) sharedSounds = json.sharedSounds || {};
+            riftHookEnabled = json.riftHookEnabled === true;
             status = '';
         } catch (_) {
             status = tr('failed');
         }
         render();
+    }
+
+    // Optional helper (off by default): an emulator forwards the PURPLE "rift has appeared"
+    // notification to POST /api/rift/opened. One PUT per change; shared for every Admin.
+    function hookSwitch() {
+        const input = h('input', { type: 'checkbox', checked: riftHookEnabled, onchange: () => {
+            const enabled = input.checked;
+            run(() => api('PUT', '/settings/rift-hook', { enabled }));
+        } });
+        return h('label', { class: 'rp-card rp-hook' },
+            h('span', { class: 'rp-hook-row' }, input, h('strong', null, tr('hook_title')),
+                h('span', { class: `rp-phase ${riftHookEnabled ? 'rp-phase-OPEN' : ''}` }, riftHookEnabled ? tr('hook_on') : tr('hook_off'))),
+            h('span', { class: 'rp-note' }, tr('hook_hint')));
     }
 
     async function run(action) {
@@ -274,7 +291,8 @@
                 h('button', { type: 'button', class: 'rp-btn rp-primary', onclick: () => addDialog() }, tr('add_btn'))),
             status ? h('p', { class: 'rp-status', role: 'status' }, status) : null,
             bosses.length ? bosses.map(bossCard) : h('p', { class: 'rp-note' }, tr('none')),
-            h('p', { class: 'rp-note' }, tr('marks_hint'))));
+            h('p', { class: 'rp-note' }, tr('marks_hint')),
+            hookSwitch()));
     }
 
     // Shared sounds (Admin only), shown at the end of Settings → Audio in #shared-sounds-mount
@@ -369,6 +387,9 @@
             #rift-panel .rp-swatch[aria-pressed=true]{outline:2px solid #fff;outline-offset:1px}
             #rift-panel .rp-custom{width:26px;height:20px;padding:0;border:1px solid #3f3f46;border-radius:5px;background:none;cursor:pointer}
             #rift-panel .rp-row{gap:6px}
+            #rift-panel .rp-hook{cursor:pointer}
+            #rift-panel .rp-hook-row{display:flex;align-items:center;gap:8px}
+            #rift-panel .rp-hook input{width:16px;height:16px;accent-color:#7c3aed}
             #rift-panel .rp-narrow{flex:0 1 80px}
             #rift-panel .rp-timeline{display:flex;flex-direction:column;gap:6px;padding:8px;border:1px solid rgba(255,255,255,.08);border-radius:8px}
             #rift-panel .rp-wait{display:flex;flex-direction:column;gap:2px;font-size:10px;color:#a1a1aa}

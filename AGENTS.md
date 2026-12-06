@@ -167,6 +167,7 @@ Before production deployment:
 
 - `POST /api/rift/opened` marks a rift as opened (same as Admin ✅ with the lobby time), for an Android phone or emulator (e.g. MuMu) that forwards the PURPLE app's notification "รอยแยกปราสาทของมัลลุคได้ปรากฏ" with MacroDroid. It sits before the session check and is authenticated only by `RIFT_HOOK_SECRET` (Vercel env, Sensitive) in header `x-rift-hook-secret`; without the env it answers 503.
 - Body: `boss_id` (required when there is more than one rift), optional `delay_min` (0–10, default 1): the notification arrives 1–2 minutes after the lobby opens, so the lobby is set that many minutes before the request.
+- Optional helper, **off by default** (owner's rule 2026-12-06): Admin switches it in Settings → Rift ("Auto-mark from PURPLE notifications"), stored as shared setting `riftHookEnabled` via `PUT /settings/rift-hook` (requireAdmin, one key, unchanged writes nothing) and sent on `/poll`. While off, the hook answers `{ignored: true}` and writes nothing. Manual ✅ / ❌ / 🕒 always work.
 - One Firebase write per real opening. A repeat for a run already marked opened within 20 minutes writes nothing. Clears `pre_spawned`/`pre_spawn_expires_at`/`alerted_by`. Never touches non-rift bosses.
 ## Files that define the system
 

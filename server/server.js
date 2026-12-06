@@ -2060,6 +2060,7 @@ function getDashboardProps(req) {
         invasionColor: settings.invasionColor || '#facc15',
         announcement: settings.announcement || null,
         sharedSounds: settings.sharedSounds || null,
+        riftHookEnabled: settings.riftHookEnabled === true,
         appDownloadUrl: settings.appDownloadUrl || null,
         resetTimeConfigs: db.getResetConfigs(),
         savedMaintenanceEndTime: db.getSavedMaintenanceEndTime() || null,
@@ -2354,6 +2355,8 @@ app.post('/api/rift/opened', async (req, res) => {
     if (!process.env.RIFT_HOOK_SECRET) return res.status(503).json({ success: false, message: 'Rift hook is not configured' });
     if (!hasValidRiftHookSecret(req)) return res.status(401).json({ success: false, message: 'Invalid hook secret' });
     if (process.env.VERCEL && !db.isCloudDataReady()) return res.status(503).json({ success: false, message: 'Data not ready' });
+    // Optional helper: Admin switches it on in Settings → Rift. Off = accepted but ignored, no write.
+    if (db.getSettings().riftHookEnabled !== true) return res.json({ success: true, ignored: true, reason: 'disabled' });
     const boss = riftHookTarget(req.body || {});
     if (!boss) return res.status(404).json({ success: false, message: 'Rift boss not found: send boss_id' });
     const delay = Number(req.body && req.body.delay_min);
@@ -2478,6 +2481,7 @@ app.get('/poll', async (req, res) => {
         allEvents: db.getAllEvents(),
         announcement: settings.announcement || null,
         sharedSounds: settings.sharedSounds || null,
+        riftHookEnabled: settings.riftHookEnabled === true,
         appDownloadUrl: settings.appDownloadUrl || null,
         appVersion: APP_VERSION,
         hideInvasionBosses: Boolean(settings.hideInvasionBosses),
@@ -2842,6 +2846,15 @@ app.put('/settings/shared-sounds', requireAdmin, async (req, res) => {
     const same = SHARED_SOUND_SLOTS.every(slot => (current[slot] || null) === next[slot]);
     if (!same) await db.updateSettings({ sharedSounds: next }); // one settings key
     return res.json({ success: true, sharedSounds: next });
+});
+
+// PUT /settings/rift-hook -> { enabled: boolean } (Admin). Turns the PURPLE notification hook
+// (POST /api/rift/opened) on or off for everyone. Off by default; an unchanged value writes nothing.
+app.put('/settings/rift-hook', requireAdmin, async (req, res) => {
+    if (typeof req.body.enabled !== 'boolean') return res.status(400).json({ success: false, message: 'enabled must be true or false' });
+    const current = db.getSettings().riftHookEnabled === true;
+    if (current !== req.body.enabled) await db.updateSettings({ riftHookEnabled: req.body.enabled }); // one settings key
+    return res.json({ success: true, riftHookEnabled: req.body.enabled });
 });
 
 // PUT /bosses/:id/sound -> { alert_sound: key | null }; special (rift) bosses only.
