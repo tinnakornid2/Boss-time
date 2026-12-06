@@ -155,3 +155,24 @@ test('screens answer rift_opened: five-minute flash (also after a reload), doubl
     assert.match(src, /actionText = 'Opened!'; \/\/ rift: English only/);
     assert.doesNotMatch(src, /rift_opened_toast: '🌀 \{name\} เปิดแล้ว/, 'rift texts are English in Thai mode too');
 });
+test('rift hook keeps the PURPLE time on the boss; Edit and 🕒 show it for 24 h with a Use this time button', async () => {
+    process.env.RIFT_HOOK_SECRET = SECRET;
+    await db.updateSettings({ riftHookEnabled: true });
+    const created = await db.createBoss({ name: 'Hook Rift Time', location: 'Test', kind: 'rift', rift: {} });
+    await withServer(async (base) => {
+        const before = Date.now();
+        assert.equal((await hook(base, { boss_id: created.id })).status, 200);
+        const stored = db.getBoss(created.id);
+        assert.ok(Math.abs(Date.parse(stored.rift_hook_at) - before) < 5000, 'notification time saved');
+        assert.ok(before - Date.parse(stored.rift_hook_lobby_at) >= 59 * 1000, 'lobby a minute before');
+        const seen = db.getBosses().find(b => b.id === created.id);
+        assert.equal(seen.rift_hook_at, stored.rift_hook_at, 'sent to every screen with the boss');
+    });
+    await db.updateSettings({ riftHookEnabled: false });
+    const src = require('node:fs').readFileSync('public/js/rift-panel.js', 'utf8');
+    assert.match(src, /const HOOK_SHOWN_MS = 24 \* 60 \* 60 \* 1000;/);
+    assert.match(src, /hookLine\(boss, en, \(lobby\) => \{/, '🕒 dialog (English)');
+    assert.match(src, /editing \? hookLine\(boss, tr, \(lobby\) => \{/, 'Edit dialog');
+    assert.match(src, /form\.dataset\.exactLobby && clock\(form\.dataset\.exactLobby\) === typed/, 'Use this time keeps the exact day');
+    assert.match(src, /hook_seen: '📱 PURPLE แจ้งเตือน \{notified\} · ล็อบบี้ \{lobby\}', hook_use: 'ใช้เวลานี้'/);
+});

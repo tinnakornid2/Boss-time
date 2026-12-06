@@ -35,6 +35,8 @@
             lobby_clock: 'Lobby opens (time)', lobby_clock_hint: 'Type the lobby time shown in the game (HH:MM). The nearest day is picked for you. Leave it as it is to keep the current run.',
             add_clock_hint: 'Optional: the time a lobby opened or will open (HH:MM). Leave empty and set it later with 🕒 on the boss row.',
             marks_hint: 'Use ✅ Opened / ❌ Not opened / 🕒 Adjust time on the boss row in the dashboard.',
+            hook_seen: '📱 PURPLE notified {notified} · lobby {lobby}', hook_use: 'Use this time',
+            remaining: 'Play time left (in game)', remaining_preview: '→ lobby {lobby} · close {close} (counts as opened)', remaining_bad: 'Type it like the game: 42:10 (min:sec) or 42',
             hook_title: 'Auto-mark from PURPLE notifications', hook_on: 'On', hook_off: 'Off', hook_hint: 'Optional. When on, an Android emulator that sees the PURPLE notification «Maluk rift has appeared» marks the rift ✅ Opened by itself (lobby = 1 min before the notification). Off: those signals are ignored. You can always press ✅ / ❌ / 🕒 yourself.'
         },
         th: {
@@ -61,6 +63,8 @@
             lobby_clock: 'เวลาเปิดล็อบบี้', lobby_clock_hint: 'ใส่เวลาล็อบบี้ตามในเกม (ชม.:นาที) ระบบเลือกวันที่ใกล้ที่สุดให้เอง ถ้าไม่แก้ รอบปัจจุบันคงเดิม',
             add_clock_hint: 'ไม่ใส่ก็ได้: เวลาที่ล็อบบี้เปิดหรือจะเปิด (ชม.:นาที) ใส่ทีหลังด้วยปุ่ม 🕒 ในแถวบอส',
             marks_hint: 'กด ✅ เกิด / ❌ ไม่เกิด / 🕒 ปรับเวลา ได้ที่แถวบอสในหน้าหลัก',
+            hook_seen: '📱 PURPLE แจ้งเตือน {notified} · ล็อบบี้ {lobby}', hook_use: 'ใช้เวลานี้',
+            remaining: 'เวลาเล่นที่เหลือ (ในเกม)', remaining_preview: '→ ล็อบบี้ {lobby} · ปิด {close} (นับเป็นดันเปิด)', remaining_bad: 'พิมพ์แบบในเกม: 42:10 (นาที:วินาที) หรือ 42',
             hook_title: 'ตั้งดันเปิดอัตโนมัติจากแจ้งเตือน PURPLE', hook_on: 'เปิด', hook_off: 'ปิด', hook_hint: 'ระบบเสริม ใช้หรือไม่ใช้ก็ได้ เมื่อเปิด Android จำลองที่เห็นแจ้งเตือน PURPLE «รอยแยกปราสาทของมัลลุคได้ปรากฏ» จะตั้งดันเปิด ✅ ให้เอง (ล็อบบี้ = 1 นาทีก่อนแจ้งเตือน) เมื่อปิด ระบบไม่สนสัญญาณนี้ ยังกด ✅ / ❌ / 🕒 เองได้เสมอ'
         }
     };
@@ -389,6 +393,7 @@
             #rift-panel .rp-swatch[aria-pressed=true]{outline:2px solid #fff;outline-offset:1px}
             #rift-panel .rp-custom{width:26px;height:20px;padding:0;border:1px solid #3f3f46;border-radius:5px;background:none;cursor:pointer}
             #rift-panel .rp-row{gap:6px}
+            #rift-panel .rp-hookline{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border-radius:8px;background:rgba(124,58,237,.15);border:1px solid rgba(124,58,237,.45);font-size:11px;color:#ddd6fe}
             #rift-panel .rp-hook{cursor:pointer}
             #rift-panel .rp-hook-row{display:flex;align-items:center;gap:8px}
             #rift-panel .rp-hook input{width:16px;height:16px;accent-color:#7c3aed}
@@ -447,19 +452,62 @@
         return () => overlay.remove();
     }
 
+    // The last PURPLE notification time (set by POST /api/rift/opened), shown in Edit and 🕒 for
+    // 24 hours with a button that puts its lobby time into the form. Null when there is none.
+    const HOOK_SHOWN_MS = 24 * 60 * 60 * 1000;
+    function hookLine(boss, say, onUse) {
+        const at = Date.parse(boss && boss.rift_hook_at || '');
+        const lobby = Date.parse(boss && boss.rift_hook_lobby_at || '');
+        if (!Number.isFinite(at) || !Number.isFinite(lobby) || serverNow() - at > HOOK_SHOWN_MS) return null;
+        const iso = (ms) => new Date(ms).toISOString();
+        const day = new Date(at).toDateString() === new Date(serverNow()).toDateString() ? '' : ` (${new Date(at).getDate()}/${new Date(at).getMonth() + 1})`;
+        return h('div', { class: 'rp-hookline' },
+            h('span', null, say('hook_seen', { notified: clock(iso(at)) + day, lobby: clock(iso(lobby)) })),
+            h('button', { type: 'button', class: 'rp-btn', onclick: () => onUse(lobby) }, say('hook_use')));
+    }
+
+    // "Play time left" read from the game's countdown (e.g. 42:10). The run is worked out from it
+    // and counts as opened. A live line shows the lobby and close it gives.
+    function remainingField(say, getRift) {
+        const preview = h('span', { class: 'rp-note' });
+        const input = h('input', { name: 'remaining', placeholder: '42:10', inputmode: 'numeric', autocomplete: 'off', oninput: () => update() });
+        function update() {
+            const value = input.value.trim();
+            if (!value) { preview.textContent = ''; return; }
+            const rift = getRift();
+            const ms = RS.parseRemaining(value, rift);
+            if (ms === null) { preview.textContent = say('remaining_bad'); return; }
+            const s = RS.riftState({ ...rift, open_at: RS.openAtFromRemaining(ms, serverNow(), rift) }, serverNow());
+            const iso = (t) => new Date(t).toISOString();
+            preview.textContent = say('remaining_preview', { lobby: clock(iso(s.lobbyAt)), close: clock(iso(s.closeAt)) });
+        }
+        return h('label', { class: 'rp-field rp-remaining' }, say('remaining'), input, preview);
+    }
+
+    function remainingRift(form, rift) {
+        const ms = form.elements.remaining ? RS.parseRemaining(form.elements.remaining.value, rift) : null;
+        return ms === null ? null : { open_at: RS.openAtFromRemaining(ms, serverNow(), rift), confirmed: true };
+    }
+
     function adjustDialog(boss) {
         let close = () => {};
         const form = h('form', { id: 'rift-panel', class: 'rp-dialog', onsubmit: (e) => {
             e.preventDefault();
-            const times = timesFromForm(form, boss.rift);
+            // Play time left wins: it is read from the run in progress.
+            const times = remainingRift(form, boss.rift || {}) || timesFromForm(form, boss.rift);
             if (!times) return;
             close();
             send(boss.id, { rift: times });
         } },
         h('h2', null, en('adjust_title')),
+        remainingField(en, () => boss.rift || {}),
         h('div', { class: 'rp-grid' },
             h('label', { class: 'rp-field' }, en('open_time'), h('input', { type: 'datetime-local', name: 'open_at', value: toInput(boss.rift_lobby_at) })),
             h('label', { class: 'rp-field' }, en('close_time'), h('input', { type: 'datetime-local', name: 'close_at' }))),
+        hookLine(boss, en, (lobby) => {
+            form.elements.open_at.value = toInput(new Date(lobby).toISOString());
+            form.elements.close_at.value = '';
+        }),
         h('p', { class: 'rp-note' }, en('time_hint')),
         h('div', { class: 'rp-grid' },
             h('button', { type: 'submit', class: 'rp-btn rp-primary' }, en('set_time')),
@@ -487,9 +535,15 @@
                 rift: durations
             };
             // Only a changed time moves the timer; otherwise the run (and a ✅ Spawned) stays.
+            // Play time left (read in the game) wins over the lobby time.
+            const fromRemaining = remainingRift(form, durations);
             const typed = form.elements.lobby_clock.value;
-            if (typed && typed !== lobbyShown) {
-                const open = RS.openAtFromLobby(RS.lobbyFromClock(typed, serverNow()), durations);
+            if (fromRemaining) {
+                body.rift = { ...durations, ...fromRemaining };
+            } else if (typed && typed !== lobbyShown) {
+                // "Use this time" from the PURPLE line keeps that exact day; a typed time picks the nearest day.
+                const exact = form.dataset.exactLobby && clock(form.dataset.exactLobby) === typed ? form.dataset.exactLobby : null;
+                const open = RS.openAtFromLobby(exact || RS.lobbyFromClock(typed, serverNow()), durations);
                 if (open) body.rift = { ...durations, open_at: open };
             }
             close();
@@ -507,7 +561,12 @@
             h('label', { class: 'rp-field' }, tr('location'), h('input', { name: 'location', maxlength: '100', value: editing ? boss.location || '' : '', placeholder: "Maluk's Castle" })),
             h('label', { class: 'rp-field rp-narrow' }, tr('chance'), h('input', { name: 'chance', type: 'number', min: '0', max: '100', value: editing ? boss.chance_of_appearing || '' : '50' }))),
         h('div', { class: 'rp-grid' },
-            h('label', { class: 'rp-field' }, tr('lobby_clock'), h('input', { type: 'time', name: 'lobby_clock', value: lobbyShown }))),
+            h('label', { class: 'rp-field' }, tr('lobby_clock'), h('input', { type: 'time', name: 'lobby_clock', value: lobbyShown })),
+            editing ? remainingField(tr, () => readDurations(form)) : null),
+        editing ? hookLine(boss, tr, (lobby) => {
+            form.dataset.exactLobby = new Date(lobby).toISOString();
+            form.elements.lobby_clock.value = clock(form.dataset.exactLobby);
+        }) : null,
         h('p', { class: 'rp-note' }, editing ? tr('lobby_clock_hint') : tr('add_clock_hint')),
         durationFields(rift),
         editing ? soundField(boss.alert_sound) : null,

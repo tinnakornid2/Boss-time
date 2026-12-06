@@ -2370,7 +2370,12 @@ app.post('/api/rift/opened', async (req, res) => {
     try {
         const openAt = RiftSchedule.openAtFromLobby(new Date(lobbyMs).toISOString(), boss.rift || {});
         const rift = { ...RiftSchedule.normalizeRift({ open_at: openAt }, boss.rift || {}), confirmed: true };
-        const updates = { rift, kind: 'rift', is_invasion: false, pinned_alive: false };
+        const updates = {
+            rift, kind: 'rift', is_invasion: false, pinned_alive: false,
+            // Kept on the boss (not in rift) so Admin sees PURPLE's time in Edit / 🕒 and can reuse it.
+            rift_hook_at: new Date(now).toISOString(),
+            rift_hook_lobby_at: new Date(lobbyMs).toISOString()
+        };
         clearPreSpawnAlert(updates);
         // Same single write; the live event type lets every screen play the rift sound and flash the row.
         await db.updateBoss(boss.id, updates, { eventType: 'rift_opened' });

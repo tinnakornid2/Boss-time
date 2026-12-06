@@ -165,11 +165,14 @@ Before production deployment:
 
 - Rift boss texts are **English only** (owner's rule 2026-12-06), whatever the dashboard language: the phase countdown `LOBBY · 04:59` / `NOW · 00:59:59` / `CLOSING · 00:56` (dashboard via `scripts/patch-dashboard-rift-english.js`, HUD `riftPhaseLabel(item, now, 'en')`), the ✅ / ❌ / 🕒 tooltips, their confirm and toasts, the 🕒 dialog and the 🌀 "Opened!" toast. The Settings → Rift tab and the ✏️ edit dialog follow the EN/TH switch.
 
+- Edit and 🕒 also take **play time left** as the game shows it (`42`, `42:10`, `0:42:10`; `RiftSchedule.parseRemaining` / `openAtFromRemaining`): start of play = now + time left − `run_min`, saved with `confirmed: true` (counts as opened; `normalizeRift` keeps `confirmed` only when the request sends it with the time). It wins over the lobby time, and a live line shows the lobby and close it gives. Owner's request 2026-12-06.
+
 ## Rift Opened Hook (PURPLE notification)
 
 - `POST /api/rift/opened` marks a rift as opened (same as Admin ✅ with the lobby time), for an Android phone or emulator (e.g. MuMu) that forwards the PURPLE app's notification "รอยแยกปราสาทของมัลลุคได้ปรากฏ" with MacroDroid. It sits before the session check and is authenticated only by `RIFT_HOOK_SECRET` (Vercel env, Sensitive) in header `x-rift-hook-secret`; without the env it answers 503.
 - Body: `boss_id` (required when there is more than one rift), optional `delay_min` (0–10, default 1): the notification arrives 1–2 minutes after the lobby opens, so the lobby is set that many minutes before the request.
 - Optional helper, **off by default** (owner's rule 2026-12-06): Admin switches it in Settings → Rift ("Auto-mark from PURPLE notifications"), stored as shared setting `riftHookEnabled` via `PUT /settings/rift-hook` (requireAdmin, one key, unchanged writes nothing) and sent on `/poll`. While off, the hook answers `{ignored: true}` and writes nothing. Manual ✅ / ❌ / 🕒 always work.
+- The hook also stores `rift_hook_at` (notification) and `rift_hook_lobby_at` on the boss (top-level, not in `rift`). Edit and 🕒 show "📱 PURPLE notified … · lobby …" for 24 hours with a "Use this time" button (the exact day is kept).
 - The hook's write is announced as live event `rift_opened` (`db.updateBoss(..., { eventType })`). Every screen answers locally in `realtime-alerts.js`: the same sound as the Admin double-click alert once (owner's choice; fresh events only, muted devices stay silent), a 🌀 "Opened!" toast, and the row flash (`realtime-pre-spawn-flash`) for five minutes from the event, also after a reload. The scheduled spawn sound for that lobby is skipped so it does not double. No timer writes.
 - One Firebase write per real opening. A repeat for a run already marked opened within 20 minutes writes nothing. Clears `pre_spawned`/`pre_spawn_expires_at`/`alerted_by`. Never touches non-rift bosses.
 ## Files that define the system

@@ -338,3 +338,36 @@ test('skip_min is the Admin-set gap after no spawn, and never lets runs overlap'
     assert.equal(riftState(skipRun(rift, at('10:20')), at('10:21')).lobbyAt, at('09:55') + 400 * 60000);
     assert.throws(() => normalizeRift({ skip_min: -1 }), /skip_min/);
 });
+
+test('play time left as the game shows it: 42, 42:10 or 0:42:10; the run is worked out and counts as opened', () => {
+    const { parseRemaining, openAtFromRemaining, normalizeRift } = require('../public/js/rift-schedule');
+    const MIN = 60000;
+    assert.equal(parseRemaining('42', DEFAULTS), 42 * MIN);
+    assert.equal(parseRemaining('42:10', DEFAULTS), 42 * MIN + 10000);
+    assert.equal(parseRemaining('0:42:10', DEFAULTS), 42 * MIN + 10000);
+    assert.equal(parseRemaining('', DEFAULTS), null);
+    assert.equal(parseRemaining('61', DEFAULTS), null, 'more than one play time');
+    assert.equal(parseRemaining('42:75', DEFAULTS), null);
+    assert.equal(parseRemaining('abc', DEFAULTS), null);
+    // 20:10:00 with 42:10 left: play ends 20:52:10, so it started 19:52:10; lobby 19:47:10, close 20:53:10.
+    const now = at('20:10');
+    const open = openAtFromRemaining(42 * MIN + 10000, now, DEFAULTS);
+    assert.equal(open, iso(at('19:52') + 10000));
+    const rift = normalizeRift({ open_at: open, confirmed: true }, { ...DEFAULTS, close_at: iso(at('10:00')), skip: true });
+    assert.equal(rift.confirmed, true, 'pinned like ✅');
+    assert.equal(rift.skip, undefined);
+    const s = riftState(rift, now);
+    assert.equal(s.phase, 'OPEN');
+    assert.equal(s.lobbyAt, at('19:47') + 10000);
+    assert.equal(s.closeAt, at('20:53') + 10000);
+    assert.equal(normalizeRift({ open_at: open }, rift).confirmed, undefined, 'a plain entered time still clears ✅');
+});
+
+test('Edit and 🕒 have the play time left field; it wins over the lobby time', () => {
+    const src = require('node:fs').readFileSync('public/js/rift-panel.js', 'utf8');
+    assert.match(src, /remainingField\(en, \(\) => boss\.rift \|\| \{\}\)/, '🕒 dialog');
+    assert.match(src, /editing \? remainingField\(tr, \(\) => readDurations\(form\)\) : null/, 'Edit dialog');
+    assert.match(src, /remainingRift\(form, boss\.rift \|\| \{\}\) \|\| timesFromForm\(form, boss\.rift\)/);
+    assert.match(src, /if \(fromRemaining\) \{\s+body\.rift = \{ \.\.\.durations, \.\.\.fromRemaining \};/);
+    assert.match(src, /remaining: 'เวลาเล่นที่เหลือ \(ในเกม\)'/);
+});

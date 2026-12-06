@@ -107,6 +107,8 @@
         // Editing durations keeps a skip or a Spawned; entering a time replaces both.
         if (!entersTime && base.skip === true && out.close_at) out.skip = true;
         if (!entersTime && base.confirmed === true && (out.open_at || out.close_at)) out.confirmed = true;
+        // A time read from a run in progress ("play time left") is a run that opened: keep it pinned.
+        if (entersTime && src.confirmed === true && (out.open_at || out.close_at)) out.confirmed = true;
         return out;
     }
 
@@ -129,6 +131,28 @@
         const ms = timeMs(lobbyAt);
         if (ms === null) return null;
         return new Date(ms + durations(rift).lobby_min * MINUTE).toISOString();
+    }
+
+    // "Play time left" as the game shows it: "42" (minutes), "42:10" (min:sec) or "0:42:10"
+    // (h:min:sec). Milliseconds, or null for an empty or bad value (more than one whole run).
+    function parseRemaining(text, rift) {
+        const raw = String(text || '').trim();
+        if (!raw) return null;
+        const parts = raw.split(':');
+        if (parts.length > 3 || !parts.every(p => /^\d{1,3}$/.test(p))) return null;
+        const n = parts.map(Number);
+        const sec = parts.length === 1 ? n[0] * 60 : parts.length === 2 ? n[0] * 60 + n[1] : n[0] * 3600 + n[1] * 60 + n[2];
+        if (parts.length > 1 && n[n.length - 1] > 59) return null;
+        if (parts.length === 3 && n[1] > 59) return null;
+        const ms = sec * 1000;
+        return ms > 0 && ms <= durations(rift).run_min * MINUTE ? ms : null;
+    }
+
+    // Admin reads the play countdown in the game; play started run_min before it ends.
+    function openAtFromRemaining(remainingMs, nowMs, rift) {
+        if (!Number.isFinite(remainingMs)) return null;
+        const startMs = nowMs + remainingMs - durations(rift).run_min * MINUTE;
+        return new Date(Math.round(startMs / 1000) * 1000).toISOString();
     }
 
     // Admin types only HH:MM (like an event). Pick the day that puts it nearest to nowMs, in this
@@ -230,7 +254,7 @@
         return bosses.map(boss => projectRift(boss, nowMs));
     }
 
-    const api = { DEFAULTS, isRift, riftState, normalizeRift, projectRift, projectBosses, skipRun, confirmRun, openAtFromLobby, lobbyFromClock, cycleMinutes, skipMinutes };
+    const api = { DEFAULTS, isRift, riftState, normalizeRift, projectRift, projectBosses, skipRun, confirmRun, openAtFromLobby, lobbyFromClock, cycleMinutes, skipMinutes, parseRemaining, openAtFromRemaining };
     if (typeof module !== 'undefined' && module.exports) module.exports = api;
     if (root) root.RiftSchedule = api;
 })(typeof window !== 'undefined' ? window : globalThis);
