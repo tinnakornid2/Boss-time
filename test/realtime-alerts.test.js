@@ -587,7 +587,7 @@ test('the admin double-click toast reads Get Ready, not Spawned, although it is 
     const order = ['if (isPreSpawn)', "'เตรียมตัว!'", '} else if (urgent)', "'เกิดแล้ว!'"].map(s => body.indexOf(s));
     assert.ok(order.every(i => i > 0), 'all branches present');
     assert.deepEqual([...order].sort((a, b) => a - b), order, 'pre_spawn is checked before urgent');
-    assert.match(body, /let icon = isPreSpawn \? '⚡' : \(urgent \? '🔥' : '🔔'\)/);
+    assert.match(body, /let icon = isRiftOpened \? '🌀' : isPreSpawn \? '⚡' : \(urgent \? '🔥' : '🔔'\)/);
 });
 
 test('Invasion label in popups follows /poll, not only the label from page load', () => {

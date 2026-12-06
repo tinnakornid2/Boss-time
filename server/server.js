@@ -2372,7 +2372,8 @@ app.post('/api/rift/opened', async (req, res) => {
         const rift = { ...RiftSchedule.normalizeRift({ open_at: openAt }, boss.rift || {}), confirmed: true };
         const updates = { rift, kind: 'rift', is_invasion: false, pinned_alive: false };
         clearPreSpawnAlert(updates);
-        await db.updateBoss(boss.id, updates);
+        // Same single write; the live event type lets every screen play the rift sound and flash the row.
+        await db.updateBoss(boss.id, updates, { eventType: 'rift_opened' });
         return res.json({ success: true, boss_id: boss.id, lobby_at: new Date(lobbyMs).toISOString() });
     } catch (e) {
         console.error('[Rift hook] failed:', e?.message || e);

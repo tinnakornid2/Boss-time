@@ -454,7 +454,9 @@ module.exports = {
         return newBoss;
     },
 
-    async updateBoss(id, updates) {
+    // options.eventType names the live event instead of the derived type (e.g. 'rift_opened'
+    // from the PURPLE hook, which every screen answers with a sound and a five-minute flash).
+    async updateBoss(id, updates, options = {}) {
         const store = load();
         const numId = Number(id);
         const idx = store.bosses.findIndex(b => b.id === numId);
@@ -470,7 +472,8 @@ module.exports = {
         const now = Date.now();
         const liveEvent = {
             id: `${now}-${numId}-${Math.random().toString(36).slice(2, 8)}`,
-            type: updates.next_spawn === null && updates.last_kill_time === null
+            type: options.eventType ? String(options.eventType)
+                : updates.next_spawn === null && updates.last_kill_time === null
                 ? 'boss_time_unset'
                 : updates.pre_spawned === true && (!previous.pre_spawned || updates.pre_spawn_expires_at !== previous.pre_spawn_expires_at)
                 ? 'boss_pre_spawn_started'

@@ -82,8 +82,13 @@
         audioQueue: [],
         audioPlaying: false,
         highestDataRevision: 0,
-        lastGoodPollData: null
+        lastGoodPollData: null,
+        // bossId -> server time (ms) until which a rift row flashes after the PURPLE hook
+        // marked it opened (live event 'rift_opened'). Local only; no Firebase traffic.
+        riftOpenedUntil: new Map()
     };
+
+    const RIFT_OPENED_FLASH_MS = 5 * 60 * 1000;
 
     function setting(key, fallback) {
         const raw = localStorage.getItem(`dashboard.${key}`);
@@ -214,6 +219,7 @@
             tab_guest: 'Guest Access',
             tab_sheets: 'Google Sheets',
             pre_spawn_toast: '⚠️ Boss Alert — {name} is about to spawn!',
+            rift_opened_toast: '🌀 {name} opened (PURPLE)',
             verify_admin_title: '🛡️ Admin Verification',
             verify_admin_desc: 'Currently in Member/Guest mode. Please enter Admin password to unlock:',
             verify_admin_ph: 'Current Admin password',
@@ -365,6 +371,7 @@
             tab_guest: 'ไอดีชั่วคราว (Guest)',
             tab_sheets: 'Google Sheets',
             pre_spawn_toast: '⚠️ แจ้งเตือนบอส — {name} กำลังจะเกิด!',
+            rift_opened_toast: '🌀 {name} เปิดแล้ว (PURPLE)',
             verify_admin_title: '🛡️ ยืนยันตัวตนผู้ดูแลระบบ',
             verify_admin_desc: 'ปัจจุบันอยู่ในโหมด สมาชิก/ผู้เยี่ยมชม กรุณากรอกรหัสผ่าน Admin เพื่อปลดล็อก:',
             verify_admin_ph: 'รหัสผ่าน Admin ปัจจุบัน',
@@ -1285,9 +1292,12 @@ function ensureDownloadAppButton() {
             const isThai = getLanguage() === 'th' || message.includes('เกิด') || message.includes('นาที');
             // The admin double-click alert is urgent (red) but is not a spawn: check it first.
             const isPreSpawn = alertType === 'pre_spawn';
-            let icon = isPreSpawn ? '⚡' : (urgent ? '🔥' : '🔔');
+            const isRiftOpened = alertType === 'rift_opened';
+            let icon = isRiftOpened ? '🌀' : isPreSpawn ? '⚡' : (urgent ? '🔥' : '🔔');
             let actionText = '';
-            if (isPreSpawn) {
+            if (isRiftOpened) {
+                actionText = isThai ? 'ดันเปิดแล้ว!' : 'Opened!';
+            } else if (isPreSpawn) {
                 actionText = isThai ? 'เตรียมตัว!' : 'Get Ready!';
             } else if (urgent) {
                 actionText = isThai ? 'เกิดแล้ว!' : 'Spawned!';
@@ -1546,7 +1556,8 @@ function ensureDownloadAppButton() {
         }
         for (const boss of state.bosses.values()) {
             const expiry = new Date(boss.pre_spawn_expires_at || 0).getTime();
-            const active = boss.pre_spawned && (!Number.isFinite(expiry) || expiry === 0 || expiry > now);
+            const riftOpened = (state.riftOpenedUntil.get(Number(boss.id)) || 0) > now;
+            const active = riftOpened || (boss.pre_spawned && (!Number.isFinite(expiry) || expiry === 0 || expiry > now));
             for (const row of bossRows(boss)) {
                 row.classList.toggle('realtime-pre-spawn-flash', active);
                 applyRowBossColor(row, boss);
@@ -1631,6 +1642,37 @@ function ensureDownloadAppButton() {
                         invColor: alertInfo.invColor,
                         rawName: event.bossName,
                         prefixTag: alertInfo.prefixTag,
+                        location: alertInfo.locationText
+                    }
+                );
+            }
+        } else if (event.type === 'rift_opened') {
+            // PURPLE said the rift opened (POST /api/rift/opened): flash the row for five minutes
+            // on every screen, even after a reload, and play the Admin-set rift sound once.
+            const id = Number(event.bossId);
+            const until = Number(event.createdAt || 0) + RIFT_OPENED_FLASH_MS;
+            state.riftOpenedUntil.set(id, until);
+            const boss = state.bosses.get(id);
+            // The lobby was set a minute back: do not play the scheduled spawn sound on top of this one.
+            if (boss && boss.next_spawn) {
+                state.alerted.add(`pre:boss:${id}:${boss.next_spawn}`);
+                state.alerted.add(`spawn:boss:${id}:${boss.next_spawn}`);
+            }
+            reconcileBossRows();
+            setTimeout(reconcileBossRows, Math.max(0, until - (Date.now() + state.serverOffset)) + 500);
+            if (!initial && fresh && !isMuted(id, 'boss') && setting('muted', false) !== true) {
+                playSound(soundPath(alertBeforeSoundKey(boss || { kind: 'rift' }, 'boss'), '/alert.mp3'));
+                const alertInfo = getItemAlertDisplay(boss || { name: event.bossName, id }, 'boss');
+                showNotice(
+                    t('rift_opened_toast', { name: alertInfo.plainName }),
+                    true,
+                    `boss_${id}`,
+                    'rift_opened',
+                    {
+                        color: alertInfo.color,
+                        isInvasion: false,
+                        rawName: event.bossName,
+                        prefixTag: '',
                         location: alertInfo.locationText
                     }
                 );

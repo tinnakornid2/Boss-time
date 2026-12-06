@@ -128,3 +128,29 @@ test('rift hook is an optional helper: off by default, Admin switches it, off me
     });
     await db.updateSettings({ riftHookEnabled: false });
 });
+test('rift hook: the write is announced as a rift_opened live event, so screens play the sound and flash', async () => {
+    process.env.RIFT_HOOK_SECRET = SECRET;
+    await db.updateSettings({ riftHookEnabled: true });
+    const created = await db.createBoss({ name: 'Hook Rift Event', location: 'Test', kind: 'rift', rift: {} });
+    await withServer(async (base) => {
+        assert.equal((await hook(base, { boss_id: created.id })).status, 200);
+        const events = db.getRecentLiveEvents();
+        const last = events[events.length - 1];
+        assert.equal(last.type, 'rift_opened');
+        assert.equal(Number(last.bossId), created.id);
+    });
+    await db.updateSettings({ riftHookEnabled: false });
+});
+
+test('screens answer rift_opened: five-minute flash (also after a reload), Admin rift sound once, Opened toast, no double spawn sound', () => {
+    const src = require('node:fs').readFileSync('public/js/realtime-alerts.js', 'utf8');
+    const block = src.slice(src.indexOf("event.type === 'rift_opened'"), src.indexOf("event.type === 'boss_pre_spawn_cleared'"));
+    assert.match(src, /const RIFT_OPENED_FLASH_MS = 5 \* 60 \* 1000;/);
+    assert.match(block, /state\.riftOpenedUntil\.set\(id, until\)/);
+    assert.match(block, /if \(!initial && fresh && !isMuted\(id, 'boss'\) && setting\('muted', false\) !== true\)/);
+    assert.match(block, /playSound\(soundPath\(alertBeforeSoundKey\(/);
+    assert.match(block, /state\.alerted\.add\(`spawn:boss:\$\{id\}:\$\{boss\.next_spawn\}`\)/);
+    assert.match(src, /const riftOpened = \(state\.riftOpenedUntil\.get\(Number\(boss\.id\)\) \|\| 0\) > now;/);
+    assert.match(src, /rift_opened_toast: '🌀 \{name\} opened \(PURPLE\)'/);
+    assert.match(src, /actionText = isThai \? 'ดันเปิดแล้ว!' : 'Opened!';/);
+});
