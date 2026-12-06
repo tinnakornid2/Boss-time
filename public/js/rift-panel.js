@@ -66,6 +66,8 @@
     };
     const lang = () => { try { return localStorage.getItem('tracker_lang') === 'th' ? 'th' : 'en'; } catch (_) { return 'en'; } };
     const tr = (key, vars) => String(STR[lang()][key] ?? STR.en[key] ?? key).replace(/\{(\w+)\}/g, (_, k) => (vars && vars[k] !== undefined ? vars[k] : ''));
+    // Rift boss row actions (✅ ❌ 🕒, their toasts and the 🕒 dialog) are English only (owner's rule 2026-12-06).
+    const en = (key, vars) => String(STR.en[key] ?? key).replace(/\{(\w+)\}/g, (_, k) => (vars && vars[k] !== undefined ? vars[k] : ''));
 
     function h(tag, attrs, ...children) {
         const el = document.createElement(tag);
@@ -420,10 +422,10 @@
         try {
             const json = await api('PUT', `/bosses/${id}`, body);
             const start = json.boss && json.boss.rift_start_at;
-            toast(start ? tr('row_saved', { time: clock(start) }) : tr('saved'), true);
+            toast(start ? en('row_saved', { time: clock(start) }) : en('saved'), true);
             if (mount && mount.isConnected) load();
         } catch (e) {
-            toast(/No rift run/.test(e.message) ? tr('row_nothing') : `${tr('error')}: ${e.message}`, false);
+            toast(/No rift run/.test(e.message) ? en('row_nothing') : `${en('error')}: ${e.message}`, false);
         }
     }
 
@@ -454,14 +456,14 @@
             close();
             send(boss.id, { rift: times });
         } },
-        h('h2', null, tr('adjust_title')),
+        h('h2', null, en('adjust_title')),
         h('div', { class: 'rp-grid' },
-            h('label', { class: 'rp-field' }, tr('open_time'), h('input', { type: 'datetime-local', name: 'open_at', value: toInput(boss.rift_lobby_at) })),
-            h('label', { class: 'rp-field' }, tr('close_time'), h('input', { type: 'datetime-local', name: 'close_at' }))),
-        h('p', { class: 'rp-note' }, tr('time_hint')),
+            h('label', { class: 'rp-field' }, en('open_time'), h('input', { type: 'datetime-local', name: 'open_at', value: toInput(boss.rift_lobby_at) })),
+            h('label', { class: 'rp-field' }, en('close_time'), h('input', { type: 'datetime-local', name: 'close_at' }))),
+        h('p', { class: 'rp-note' }, en('time_hint')),
         h('div', { class: 'rp-grid' },
-            h('button', { type: 'submit', class: 'rp-btn rp-primary' }, tr('set_time')),
-            h('button', { type: 'button', class: 'rp-btn', onclick: () => close() }, tr('cancel'))));
+            h('button', { type: 'submit', class: 'rp-btn rp-primary' }, en('set_time')),
+            h('button', { type: 'button', class: 'rp-btn', onclick: () => close() }, en('cancel'))));
         close = dialog(form);
     }
 
@@ -521,7 +523,7 @@
 
     async function withBoss(bossOrId, open) {
         const boss = bossOrId && typeof bossOrId === 'object' && bossOrId.rift ? bossOrId : await findBoss(bossOrId && typeof bossOrId === 'object' ? bossOrId.id : bossOrId);
-        if (!boss) return toast(tr('failed'), false);
+        if (!boss) return toast(en('failed'), false);
         open(boss);
     }
 
@@ -529,7 +531,7 @@
         if (!isAdminPage()) return;
         if (action === 'spawned') return send(id, { rift_spawned: true });
         if (action === 'not_spawned') {
-            if (!root.confirm(tr('row_not_spawned_confirm'))) return;
+            if (!root.confirm(en('row_not_spawned_confirm'))) return;
             return send(id, { not_spawned: true });
         }
         if (action === 'adjust') return withBoss(id, adjustDialog);

@@ -28,7 +28,7 @@ function renderHud(bosses, settings = {}, lang = 'en') {
 
 const card = (html, name) => html.slice(html.indexOf(`data-boss-name="${name}"`), html.indexOf(`data-boss-name="${name}"`) + 700);
 
-test('HUD: a rift at NOW counts each game phase on its own, in the language picked', () => {
+test('HUD: a rift at NOW counts each game phase on its own, in English whatever the HUD language (owner)', () => {
     const n = Date.now();
     const maluk = (start) => [{
         id: 9, name: 'Maluk', kind: 'rift', pinned_alive: true,
@@ -39,13 +39,13 @@ test('HUD: a rift at NOW counts each game phase on its own, in the language pick
     }];
     // Lobby: 3 min 20 s until play starts.
     assert.match(card(renderHud(maluk(n + 200000)), 'Maluk'), /timer-now">LOBBY · 03:(19|20)</);
-    assert.match(card(renderHud(maluk(n + 200000), {}, 'th'), 'Maluk'), /timer-now">ล็อบบี้ 03:(19|20)</);
+    assert.match(card(renderHud(maluk(n + 200000), {}, 'th'), 'Maluk'), /timer-now">LOBBY · 03:(19|20)</);
     // Play: 32 s left, like the game's เวลาที่เหลือ 00:00:32.
     assert.match(card(renderHud(maluk(n - 60 * 60000 + 32000)), 'Maluk'), /timer-now">NOW · 00:00:3[12]</);
-    assert.match(card(renderHud(maluk(n - 60 * 60000 + 32000), {}, 'th'), 'Maluk'), /timer-now">เวลาที่เหลือ 00:00:3[12]</);
+    assert.match(card(renderHud(maluk(n - 60 * 60000 + 32000), {}, 'th'), 'Maluk'), /timer-now">NOW · 00:00:3[12]</);
     // Closing: 56 s until players are removed, like เวลารอสิ้นสุด 00:56.
     assert.match(card(renderHud(maluk(n - 60 * 60000 - 4000)), 'Maluk'), /timer-now">CLOSING · 00:5[56]</);
-    assert.match(card(renderHud(maluk(n - 60 * 60000 - 4000), {}, 'th'), 'Maluk'), /timer-now">เวลารอสิ้นสุด 00:5[56]</);
+    assert.match(card(renderHud(maluk(n - 60 * 60000 - 4000), {}, 'th'), 'Maluk'), /timer-now">CLOSING · 00:5[56]</);
     // The close clock stays under the row.
     const close = new Date(n - 60 * 60000 - 4000 + 61 * 60000 + 7 * 3600000);
     assert.ok(card(renderHud(maluk(n - 60 * 60000 - 4000)), 'Maluk').includes(`${String(close.getUTCHours()).padStart(2, '0')}:${String(close.getUTCMinutes()).padStart(2, '0')}`), 'close clock shown');

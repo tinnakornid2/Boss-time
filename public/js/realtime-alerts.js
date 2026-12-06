@@ -334,9 +334,9 @@
             tooltip_spawn_5m_once: 'ตั้งให้บอสเกิดใน 5 นาที',
             tooltip_spawn_1m_once: 'ตั้งให้บอสเกิดใน 1 นาที',
             tooltip_not_spawned_once: 'ตั้งสถานะบอสยังไม่เกิด',
-            tooltip_rift_spawned: 'ริฟท์เกิด (เวลาปกติ)',
-            tooltip_rift_not_spawned: 'ริฟท์ไม่เกิด (ล็อบบี้ถัดไปตามระยะ ไม่เกิด ที่ตั้งไว้)',
-            tooltip_rift_adjust: 'ปรับเวลาริฟท์ (เวลาเปิด หรือเวลาปิดจริง)',
+            tooltip_rift_spawned: 'Dungeon opened (next lobby 6 h after the close)', // rift: English only (owner)
+            tooltip_rift_not_spawned: 'Dungeon did not open (next lobby after the Not opened gap)',
+            tooltip_rift_adjust: 'Adjust rift time (open or real close)',
             tooltip_action_applied: 'ดำเนินการแล้ว',
             tooltip_event_done: 'กิจกรรมเสร็จแล้ว (กด 2 ครั้ง)',
             tooltip_skip_today: 'ข้ามกิจกรรมวันนี้ (กด 2 ครั้ง)',
@@ -371,7 +371,7 @@
             tab_guest: 'ไอดีชั่วคราว (Guest)',
             tab_sheets: 'Google Sheets',
             pre_spawn_toast: '⚠️ แจ้งเตือนบอส — {name} กำลังจะเกิด!',
-            rift_opened_toast: '🌀 {name} เปิดแล้ว (PURPLE)',
+            rift_opened_toast: '🌀 {name} opened (PURPLE)', // rift: English only (owner)
             verify_admin_title: '🛡️ ยืนยันตัวตนผู้ดูแลระบบ',
             verify_admin_desc: 'ปัจจุบันอยู่ในโหมด สมาชิก/ผู้เยี่ยมชม กรุณากรอกรหัสผ่าน Admin เพื่อปลดล็อก:',
             verify_admin_ph: 'รหัสผ่าน Admin ปัจจุบัน',
@@ -1296,7 +1296,7 @@ function ensureDownloadAppButton() {
             let icon = isRiftOpened ? '🌀' : isPreSpawn ? '⚡' : (urgent ? '🔥' : '🔔');
             let actionText = '';
             if (isRiftOpened) {
-                actionText = isThai ? 'ดันเปิดแล้ว!' : 'Opened!';
+                actionText = 'Opened!'; // rift: English only (owner's rule)
             } else if (isPreSpawn) {
                 actionText = isThai ? 'เตรียมตัว!' : 'Get Ready!';
             } else if (urgent) {

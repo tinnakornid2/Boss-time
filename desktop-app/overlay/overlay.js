@@ -1319,7 +1319,8 @@ function renderBossList() {
         let timerClass = 'timer-normal';
         let timerText = 'Unset';
         // A rift at NOW counts each game phase on its own, like the dashboard (riftPhaseLabel).
-        const riftPhase = isNow ? riftPhaseLabel(item, now, state.lang) : null;
+        // Rift labels are English only (owner's rule 2026-12-06), whatever the HUD language.
+        const riftPhase = isNow ? riftPhaseLabel(item, now, 'en') : null;
         const riftCloseTs = riftPhase ? Date.parse(item.rift_close_at) : NaN;
         const riftLeft = Number.isFinite(riftCloseTs) ? riftCloseTs - now : 0;
         if (isNow) {

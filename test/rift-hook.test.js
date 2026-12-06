@@ -152,5 +152,6 @@ test('screens answer rift_opened: five-minute flash (also after a reload), doubl
     assert.match(block, /state\.alerted\.add\(`spawn:boss:\$\{id\}:\$\{boss\.next_spawn\}`\)/);
     assert.match(src, /const riftOpened = \(state\.riftOpenedUntil\.get\(Number\(boss\.id\)\) \|\| 0\) > now;/);
     assert.match(src, /rift_opened_toast: '🌀 \{name\} opened \(PURPLE\)'/);
-    assert.match(src, /actionText = isThai \? 'ดันเปิดแล้ว!' : 'Opened!';/);
+    assert.match(src, /actionText = 'Opened!'; \/\/ rift: English only/);
+    assert.doesNotMatch(src, /rift_opened_toast: '🌀 \{name\} เปิดแล้ว/, 'rift texts are English in Thai mode too');
 });

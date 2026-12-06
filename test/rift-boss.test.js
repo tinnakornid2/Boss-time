@@ -401,11 +401,11 @@ test('a rift at NOW counts each game phase on its own: lobby 5 min, play 60 min,
     assert.equal(label(at('23:49') + 60 * MIN), 'CLOSING · 01:00');
     assert.equal(label(at('23:49') + 60 * MIN + 4 * 1000), 'CLOSING · 00:56');
     assert.equal(label(at('23:49') + 61 * MIN), 'NOW', 'after the close: plain NOW until the next poll');
-    // Thai uses the game's own words and digits (as in the game: เวลาที่เหลือ 00:00:32, เวลารอสิ้นสุด 00:56).
+    // Owner's rule 2026-12-06: rift labels stay English even with the dashboard in Thai.
     lang = 'th';
-    assert.equal(label(at('23:44')), 'ล็อบบี้ 05:00');
-    assert.equal(label(at('23:49') + 60 * MIN - 32 * 1000), 'เวลาที่เหลือ 00:00:32');
-    assert.equal(label(at('23:49') + 60 * MIN + 4 * 1000), 'เวลารอสิ้นสุด 00:56');
+    assert.equal(label(at('23:44')), 'LOBBY · 05:00');
+    assert.equal(label(at('23:49') + 60 * MIN - 32 * 1000), 'NOW · 00:00:32');
+    assert.equal(label(at('23:49') + 60 * MIN + 4 * 1000), 'CLOSING · 00:56');
     lang = 'en';
     assert.equal(uc(at('23:44'), false, false, at('23:30'), times).label, '14m 00s', 'not at NOW: the normal countdown to its target');
     // Every row render passes the run's phase times.
