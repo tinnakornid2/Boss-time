@@ -142,13 +142,13 @@ test('rift hook: the write is announced as a rift_opened live event, so screens 
     await db.updateSettings({ riftHookEnabled: false });
 });
 
-test('screens answer rift_opened: five-minute flash (also after a reload), Admin rift sound once, Opened toast, no double spawn sound', () => {
+test('screens answer rift_opened: five-minute flash (also after a reload), double-click alert sound once, Opened toast, no double spawn sound', () => {
     const src = require('node:fs').readFileSync('public/js/realtime-alerts.js', 'utf8');
     const block = src.slice(src.indexOf("event.type === 'rift_opened'"), src.indexOf("event.type === 'boss_pre_spawn_cleared'"));
     assert.match(src, /const RIFT_OPENED_FLASH_MS = 5 \* 60 \* 1000;/);
     assert.match(block, /state\.riftOpenedUntil\.set\(id, until\)/);
     assert.match(block, /if \(!initial && fresh && !isMuted\(id, 'boss'\) && setting\('muted', false\) !== true\)/);
-    assert.match(block, /playSound\(soundPath\(alertBeforeSoundKey\(/);
+    assert.match(block, /playSound\(soundPath\(sharedSoundKey\('double_click'\) \|\| preSpawnSoundKey\(\), '\/ultraman\.mp3'\)\)/, 'same sound as the double-click alert');
     assert.match(block, /state\.alerted\.add\(`spawn:boss:\$\{id\}:\$\{boss\.next_spawn\}`\)/);
     assert.match(src, /const riftOpened = \(state\.riftOpenedUntil\.get\(Number\(boss\.id\)\) \|\| 0\) > now;/);
     assert.match(src, /rift_opened_toast: '🌀 \{name\} opened \(PURPLE\)'/);

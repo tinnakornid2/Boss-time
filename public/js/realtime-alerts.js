@@ -1648,7 +1648,7 @@ function ensureDownloadAppButton() {
             }
         } else if (event.type === 'rift_opened') {
             // PURPLE said the rift opened (POST /api/rift/opened): flash the row for five minutes
-            // on every screen, even after a reload, and play the Admin-set rift sound once.
+            // on every screen, even after a reload, and play the double-click alert sound once.
             const id = Number(event.bossId);
             const until = Number(event.createdAt || 0) + RIFT_OPENED_FLASH_MS;
             state.riftOpenedUntil.set(id, until);
@@ -1661,7 +1661,8 @@ function ensureDownloadAppButton() {
             reconcileBossRows();
             setTimeout(reconcileBossRows, Math.max(0, until - (Date.now() + state.serverOffset)) + 500);
             if (!initial && fresh && !isMuted(id, 'boss') && setting('muted', false) !== true) {
-                playSound(soundPath(alertBeforeSoundKey(boss || { kind: 'rift' }, 'boss'), '/alert.mp3'));
+                // Owner's choice: the same sound as the Admin double-click alert.
+                playSound(soundPath(sharedSoundKey('double_click') || preSpawnSoundKey(), '/ultraman.mp3'));
                 const alertInfo = getItemAlertDisplay(boss || { name: event.bossName, id }, 'boss');
                 showNotice(
                     t('rift_opened_toast', { name: alertInfo.plainName }),
