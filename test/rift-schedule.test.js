@@ -383,5 +383,20 @@ test('play time left field reads 00:00 and digits slide in from the right (owner
     assert.equal(mask('10:2'), '01:02', 'backspace shifts back');
     assert.equal(mask('10.22'), '10:22', 'pasted with a dot');
     assert.match(src, /name: 'remaining', value: '00:00'/);
+    // Owner 2026-12-07 ("กรอกยาก"): the caret position must not matter.
+    const tfn = src.match(/function typeRemaining\(digits, inputType, data, wholeSelected\) \{[\s\S]*?\n    \}/)[0];
+    const type = new Function(`${tfn};return typeRemaining`)();
+    let d = '0000';
+    for (const k of '1022') d = type(d, 'insertText', k, false);
+    assert.equal(d, '1022', '1 0 2 2 → 10:22');
+    assert.equal(type('0000', 'insertText', '4', false), '0004', 'a digit typed with the caret at the start still counts');
+    assert.equal(type('4210', 'deleteContentBackward', null, false), '0421', 'backspace takes the last digit off');
+    assert.equal(type('4210', 'deleteContentForward', null, false), '0421', 'delete works the same');
+    assert.equal(type('4210', 'deleteContentBackward', null, true), '0000', 'select all + delete clears');
+    assert.equal(type('4210', 'insertText', '5', true), '0005', 'select all + type starts again');
+    assert.equal(type('0042', 'insertText', '.', false), '0042', 'a dot does nothing');
+    assert.equal(type('0042', 'insertFromPaste', '10.22', false), '1022', 'paste replaces');
+    assert.match(src, /onbeforeinput: \(e\) => \{/);
+    assert.match(src, /onclick: \(\) => toEnd\(\)/);
     assert.match(src, /if \(!value \|\| value === '00:00'\) \{ preview\.textContent = ''; return; \}/, '00:00 means nothing typed');
 });

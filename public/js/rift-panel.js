@@ -476,17 +476,43 @@
         return `${digits.slice(0, 2)}:${digits.slice(2)}`;
     }
 
+    // One keystroke on the MM:SS field, wherever the caret is (owner 2026-12-07: typing was hard
+    // because a digit typed anywhere but the far right vanished or jumped). Digits always go in at
+    // the right, Backspace/Delete takes the last one off, a dot or colon does nothing, and replacing
+    // the whole field (select all, paste) starts again. Returns the new 4-digit string.
+    function typeRemaining(digits, inputType, data, wholeSelected) {
+        const now = String(digits || '').replace(/\D/g, '').slice(-4).padStart(4, '0');
+        const typed = String(data || '').replace(/\D/g, '');
+        if (/^delete/.test(inputType)) return wholeSelected ? '0000' : ('0' + now.slice(0, 3));
+        if (/^insert/.test(inputType)) {
+            if (!typed) return now;
+            const base = wholeSelected || inputType === 'insertFromPaste' ? '' : now.replace(/^0+/, '');
+            return (base + typed).replace(/^0+/, '').slice(-4).padStart(4, '0');
+        }
+        return now;
+    }
+
     function remainingField(say, getRift) {
         const preview = h('span', { class: 'rp-note' });
         const input = h('input', {
             name: 'remaining', value: '00:00', inputmode: 'numeric', autocomplete: 'off', class: 'rp-mmss',
-            oninput: () => {
-                input.value = maskRemaining(input.value);
-                input.setSelectionRange(input.value.length, input.value.length); // keep typing at the end
+            // Handle each keystroke ourselves so the caret position never matters.
+            onbeforeinput: (e) => {
+                if (!e.inputType || !/^(insert|delete)/.test(e.inputType)) return;
+                e.preventDefault();
+                const whole = input.selectionStart === 0 && input.selectionEnd === input.value.length && input.value.length > 0;
+                const next = typeRemaining(input.value, e.inputType, e.data || (e.dataTransfer && e.dataTransfer.getData('text')), whole);
+                input.value = `${next.slice(0, 2)}:${next.slice(2)}`;
+                toEnd();
                 update();
             },
-            onfocus: () => setTimeout(() => input.setSelectionRange(input.value.length, input.value.length), 0)
+            // Fallback for browsers that cannot cancel beforeinput.
+            oninput: () => { input.value = maskRemaining(input.value); toEnd(); update(); },
+            onfocus: () => setTimeout(toEnd, 0),
+            onclick: () => toEnd(),
+            onkeydown: (e) => { if (e.key === 'Escape') { input.value = '00:00'; update(); } }
         });
+        function toEnd() { input.setSelectionRange(input.value.length, input.value.length); }
         function update() {
             const value = input.value.trim();
             if (!value || value === '00:00') { preview.textContent = ''; return; }
