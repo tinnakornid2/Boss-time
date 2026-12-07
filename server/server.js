@@ -2328,9 +2328,9 @@ app.post('/api/report/after-log', async (req, res) => {
 // POST /api/rift/opened -> a phone or emulator that sees the game's "rift has appeared"
 // notification (PURPLE app, forwarded by MacroDroid) marks the rift as opened, the same as
 // Admin pressing ✅ with the lobby time. Authenticated by RIFT_HOOK_SECRET (header
-// x-rift-hook-secret), not a session. The notification arrives 1–2 minutes after the lobby
-// opens, so the lobby is set delay_min (default 1) before the request. A repeat notification
-// for a run that is already marked opened within 20 minutes writes nothing.
+// x-rift-hook-secret), not a session. The notification comes when the lobby opens (owner,
+// 2026-12-07), so the lobby is the request time to the second; an optional delay_min moves it
+// back. A repeat notification for a run already marked opened within 20 minutes writes nothing.
 function hasValidRiftHookSecret(req) {
     const expected = String(process.env.RIFT_HOOK_SECRET || '');
     const provided = String(req.headers['x-rift-hook-secret'] || '');
@@ -2360,9 +2360,9 @@ app.post('/api/rift/opened', async (req, res) => {
     const boss = riftHookTarget(req.body || {});
     if (!boss) return res.status(404).json({ success: false, message: 'Rift boss not found: send boss_id' });
     const delay = Number(req.body && req.body.delay_min);
-    const delayMin = Number.isFinite(delay) ? Math.max(0, Math.min(10, delay)) : 1;
+    const delayMin = Number.isFinite(delay) ? Math.max(0, Math.min(10, delay)) : 0;
     const now = Date.now();
-    const lobbyMs = Math.floor((now - delayMin * 60 * 1000) / 60000) * 60000;
+    const lobbyMs = Math.floor((now - delayMin * 60 * 1000) / 1000) * 1000; // exact to the second
     const current = RiftSchedule.riftState(boss.rift || {}, now);
     if (current && boss.rift && boss.rift.confirmed === true && current.k === 0 && Math.abs(current.lobbyAt - lobbyMs) <= RIFT_HOOK_DUPLICATE_MS) {
         return res.json({ success: true, unchanged: true, lobby_at: new Date(current.lobbyAt).toISOString() });

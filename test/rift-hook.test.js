@@ -44,7 +44,7 @@ test('rift hook: refused without the env secret, with no header or a wrong secre
     }
 });
 
-test('rift hook: marks the rift opened with the lobby 1 minute before the notification; a repeat writes nothing', async () => {
+test('rift hook: marks the rift opened with the lobby at the notification time to the second; a repeat writes nothing', async () => {
     process.env.RIFT_HOOK_SECRET = SECRET;
     await db.updateSettings({ riftHookEnabled: true });
     const created = await db.createBoss({ name: 'Hook Rift', location: 'Test', kind: 'rift', rift: { lobby_min: 5, run_min: 60, closing_min: 1, cooldown_min: 360, skip_min: 360 } });
@@ -60,7 +60,7 @@ test('rift hook: marks the rift opened with the lobby 1 minute before the notifi
         assert.equal(stored.pre_spawned, false);
         const s = riftState(stored.rift, Date.now());
         assert.equal(s.k, 0);
-        assert.ok(s.lobbyAt <= before - MIN + 1000 && s.lobbyAt >= before - 2 * MIN, 'lobby about one minute before the notification');
+        assert.ok(s.lobbyAt >= before - 1000 && s.lobbyAt <= Date.now(), 'lobby = notification time (owner 2026-12-07: PURPLE is on time)');
         assert.equal(Date.parse(stored.rift.open_at), s.lobbyAt + 5 * MIN);
 
         const revision = db.getDataRevision();
@@ -164,7 +164,7 @@ test('rift hook keeps the PURPLE time on the boss; Edit and 🕒 show it for 24 
         assert.equal((await hook(base, { boss_id: created.id })).status, 200);
         const stored = db.getBoss(created.id);
         assert.ok(Math.abs(Date.parse(stored.rift_hook_at) - before) < 5000, 'notification time saved');
-        assert.ok(before - Date.parse(stored.rift_hook_lobby_at) >= 59 * 1000, 'lobby a minute before');
+        assert.ok(Math.abs(Date.parse(stored.rift_hook_lobby_at) - before) < 5000, 'lobby = notification time (owner: the notification is on time)');
         const seen = db.getBosses().find(b => b.id === created.id);
         assert.equal(seen.rift_hook_at, stored.rift_hook_at, 'sent to every screen with the boss');
     });
