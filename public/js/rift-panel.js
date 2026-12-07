@@ -393,7 +393,7 @@
             #rift-panel .rp-swatch[aria-pressed=true]{outline:2px solid #fff;outline-offset:1px}
             #rift-panel .rp-custom{width:26px;height:20px;padding:0;border:1px solid #3f3f46;border-radius:5px;background:none;cursor:pointer}
             #rift-panel .rp-row{gap:6px}
-            #rift-panel input.rp-mmss{font:600 16px ui-monospace,Consolas,monospace!important;letter-spacing:1px;text-align:center;max-width:120px}
+            #rift-panel .rp-mmss{display:inline-flex;align-items:center;gap:4px}#rift-panel .rp-mmss b{font:700 18px ui-monospace,Consolas,monospace}#rift-panel input.rp-mmss-part{font:600 18px ui-monospace,Consolas,monospace!important;text-align:center;width:3.2em!important;max-width:3.2em;padding:6px 4px!important}
             #rift-panel .rp-hookline{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border-radius:8px;background:rgba(124,58,237,.15);border:1px solid rgba(124,58,237,.45);font-size:11px;color:#ddd6fe}
             #rift-panel .rp-hook{cursor:pointer}
             #rift-panel .rp-hook-row{display:flex;align-items:center;gap:8px}
@@ -469,53 +469,47 @@
 
     // "Play time left" read from the game's countdown (e.g. 42:10). The run is worked out from it
     // and counts as opened. A live line shows the lobby and close it gives.
-    // The field always reads MM:SS (starts at 00:00, owner's idea): typed digits slide in from the
-    // right like a timer, so 1 0 2 2 gives 00:01 → 00:10 → 01:02 → 10:22. The colon stays put.
-    function maskRemaining(value) {
-        const digits = String(value || '').replace(/\D/g, '').replace(/^0+/, '').slice(-4).padStart(4, '0');
-        return `${digits.slice(0, 2)}:${digits.slice(2)}`;
-    }
-
-    // One keystroke on the MM:SS field, wherever the caret is (owner 2026-12-07: typing was hard
-    // because a digit typed anywhere but the far right vanished or jumped). Digits always go in at
-    // the right, Backspace/Delete takes the last one off, a dot or colon does nothing, and replacing
-    // the whole field (select all, paste) starts again. Returns the new 4-digit string.
-    function typeRemaining(digits, inputType, data, wholeSelected) {
-        const now = String(digits || '').replace(/\D/g, '').slice(-4).padStart(4, '0');
-        const typed = String(data || '').replace(/\D/g, '');
-        if (/^delete/.test(inputType)) return wholeSelected ? '0000' : ('0' + now.slice(0, 3));
-        if (/^insert/.test(inputType)) {
-            if (!typed) return now;
-            const base = wholeSelected || inputType === 'insertFromPaste' ? '' : now.replace(/^0+/, '');
-            return (base + typed).replace(/^0+/, '').slice(-4).padStart(4, '0');
-        }
-        return now;
+    // Two boxes, minutes and seconds (owner 2026-12-07: "click and type each group"). Clicking a box
+    // selects it, so typing replaces it; two digits in minutes jump to seconds; a dot, colon or
+    // space also jumps; Backspace in an empty seconds box goes back to minutes. The hidden
+    // "remaining" input carries MM:SS for the form.
+    function remainingParts(minutes, seconds) {
+        const m = String(minutes || '').replace(/\D/g, '').slice(0, 2);
+        const s = String(seconds || '').replace(/\D/g, '').slice(0, 2);
+        return m || s ? `${m.padStart(2, '0')}:${s.padStart(2, '0')}` : '';
     }
 
     function remainingField(say, getRift) {
         const preview = h('span', { class: 'rp-note' });
-        const input = h('input', {
-            name: 'remaining', value: '00:00', inputmode: 'numeric', autocomplete: 'off', class: 'rp-mmss',
-            // Handle each keystroke ourselves so the caret position never matters.
-            onbeforeinput: (e) => {
-                if (!e.inputType || !/^(insert|delete)/.test(e.inputType)) return;
-                e.preventDefault();
-                const whole = input.selectionStart === 0 && input.selectionEnd === input.value.length && input.value.length > 0;
-                const next = typeRemaining(input.value, e.inputType, e.data || (e.dataTransfer && e.dataTransfer.getData('text')), whole);
-                input.value = `${next.slice(0, 2)}:${next.slice(2)}`;
-                toEnd();
-                update();
-            },
-            // Fallback for browsers that cannot cancel beforeinput.
-            oninput: () => { input.value = maskRemaining(input.value); toEnd(); update(); },
-            onfocus: () => setTimeout(toEnd, 0),
-            onclick: () => toEnd(),
-            onkeydown: (e) => { if (e.key === 'Escape') { input.value = '00:00'; update(); } }
+        const input = h('input', { type: 'hidden', name: 'remaining', value: '' });
+        const part = (label) => h('input', {
+            inputmode: 'numeric', autocomplete: 'off', maxlength: '2', placeholder: '00',
+            class: 'rp-mmss-part', 'aria-label': label
         });
-        function toEnd() { input.setSelectionRange(input.value.length, input.value.length); }
+        const mm = part('minutes'), ss = part('seconds');
+        const sync = () => { input.value = remainingParts(mm.value, ss.value); update(); };
+        for (const el of [mm, ss]) {
+            // Select at once (not later), so a digit typed right after the jump is not overwritten.
+            el.addEventListener('focus', () => el.select());
+            el.addEventListener('mouseup', (e) => { e.preventDefault(); el.select(); });
+            el.addEventListener('input', () => {
+                // Phone keyboards send no key name, so a dot/colon/space is also caught here.
+                const separator = /[.:,\s]/.test(el.value);
+                el.value = el.value.replace(/\D/g, '').slice(0, 2);
+                if (el === mm && (mm.value.length === 2 || (separator && mm.value))) ss.focus();
+                sync();
+            });
+        }
+        mm.addEventListener('keydown', (e) => {
+            if (['.', ':', ' ', ','].includes(e.key)) { e.preventDefault(); ss.focus(); }
+        });
+        ss.addEventListener('keydown', (e) => {
+            if (e.key === 'Backspace' && !ss.value) { e.preventDefault(); mm.focus(); }
+            if (['.', ':', ' ', ','].includes(e.key)) e.preventDefault();
+        });
         function update() {
             const value = input.value.trim();
-            if (!value || value === '00:00') { preview.textContent = ''; return; }
+            if (!value) { preview.textContent = ''; return; }
             const rift = getRift();
             const ms = RS.parseRemaining(value, rift);
             if (ms === null) { preview.textContent = say('remaining_bad'); return; }
@@ -523,7 +517,8 @@
             const iso = (t) => new Date(t).toISOString();
             preview.textContent = say('remaining_preview', { lobby: clock(iso(s.lobbyAt)), close: clock(iso(s.closeAt)) });
         }
-        return h('label', { class: 'rp-field rp-remaining' }, say('remaining'), input, preview);
+        return h('div', { class: 'rp-field rp-remaining' }, h('span', null, say('remaining')),
+            h('span', { class: 'rp-mmss' }, mm, h('b', null, ':'), ss), input, preview);
     }
 
     function remainingRift(form, rift) {

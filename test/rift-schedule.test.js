@@ -373,30 +373,20 @@ test('Edit and 🕒 have the play time left field; it wins over the lobby time',
     assert.match(src, /if \(fromRemaining\) \{\s+body\.rift = \{ \.\.\.durations, \.\.\.fromRemaining \};/);
     assert.match(src, /remaining: 'เวลาเล่นที่เหลือ \(ในเกม\)'/);
 });
-test('play time left field reads 00:00 and digits slide in from the right (owner idea)', () => {
+test('play time left is two boxes, minutes then seconds; two digits jump to seconds (owner 2026-12-07)', () => {
     const src = require('node:fs').readFileSync('public/js/rift-panel.js', 'utf8');
-    const fn = src.match(/function maskRemaining\(value\) \{[\s\S]*?\n    \}/)[0];
-    const mask = new Function(`${fn};return maskRemaining`)();
-    assert.equal(mask('00:001'), '00:01');
-    assert.equal(mask('00:0010'), '00:10');
-    assert.equal(mask('00:01022'), '10:22', 'typing 1 0 2 2');
-    assert.equal(mask('10:2'), '01:02', 'backspace shifts back');
-    assert.equal(mask('10.22'), '10:22', 'pasted with a dot');
-    assert.match(src, /name: 'remaining', value: '00:00'/);
-    // Owner 2026-12-07 ("กรอกยาก"): the caret position must not matter.
-    const tfn = src.match(/function typeRemaining\(digits, inputType, data, wholeSelected\) \{[\s\S]*?\n    \}/)[0];
-    const type = new Function(`${tfn};return typeRemaining`)();
-    let d = '0000';
-    for (const k of '1022') d = type(d, 'insertText', k, false);
-    assert.equal(d, '1022', '1 0 2 2 → 10:22');
-    assert.equal(type('0000', 'insertText', '4', false), '0004', 'a digit typed with the caret at the start still counts');
-    assert.equal(type('4210', 'deleteContentBackward', null, false), '0421', 'backspace takes the last digit off');
-    assert.equal(type('4210', 'deleteContentForward', null, false), '0421', 'delete works the same');
-    assert.equal(type('4210', 'deleteContentBackward', null, true), '0000', 'select all + delete clears');
-    assert.equal(type('4210', 'insertText', '5', true), '0005', 'select all + type starts again');
-    assert.equal(type('0042', 'insertText', '.', false), '0042', 'a dot does nothing');
-    assert.equal(type('0042', 'insertFromPaste', '10.22', false), '1022', 'paste replaces');
-    assert.match(src, /onbeforeinput: \(e\) => \{/);
-    assert.match(src, /onclick: \(\) => toEnd\(\)/);
-    assert.match(src, /if \(!value \|\| value === '00:00'\) \{ preview\.textContent = ''; return; \}/, '00:00 means nothing typed');
+    const fn = src.match(/function remainingParts\(minutes, seconds\) \{[\s\S]*?\n    \}/)[0];
+    const parts = new Function(`${fn};return remainingParts`)();
+    assert.equal(parts('42', '10'), '42:10');
+    assert.equal(parts('5', ''), '05:00', 'minutes only');
+    assert.equal(parts('', '30'), '00:30', 'seconds only');
+    assert.equal(parts('', ''), '', 'nothing typed');
+    assert.match(src, /const input = h\('input', \{ type: 'hidden', name: 'remaining', value: '' \}\);/);
+    assert.match(src, /if \(el === mm && \(mm\.value\.length === 2 \|\| \(separator && mm\.value\)\)\) ss\.focus\(\);/, 'two digits (or a dot) jump to seconds');
+    assert.match(src, /if \(e\.key === 'Backspace' && !ss\.value\) \{ e\.preventDefault\(\); mm\.focus\(\); \}/, 'backspace goes back');
+    assert.match(src, /el\.addEventListener\('focus', \(\) => el\.select\(\)\);/, 'focus selects the box at once');
+    assert.equal(parts('5.', '3x'), '05:03', 'only digits are kept');
+    assert.match(src, /el\.value = el\.value\.replace\(\/\\D\/g, ''\)\.slice\(0, 2\);/, 'boxes keep digits only');
+    assert.match(src, /if \(!value\) \{ preview\.textContent = ''; return; \}/);
+    assert.doesNotMatch(src, /function maskRemaining|function typeRemaining/, 'the old one-box mask is gone');
 });
