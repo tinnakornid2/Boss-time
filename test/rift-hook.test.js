@@ -130,6 +130,35 @@ test('rift hook: a repeat within 20 min never overwrites a time Admin has moved 
     await db.updateSettings({ riftHookEnabled: false });
 });
 
+test('rift hook: a lingering notification firing hours later never moves the run (2026-12-07 14:03 / 14:41)', async () => {
+    process.env.RIFT_HOOK_SECRET = SECRET;
+    await db.updateSettings({ riftHookEnabled: true });
+    const created = await db.createBoss({ name: 'Hook Rift Linger', location: 'Test', kind: 'rift', rift: { lobby_min: 1, cooldown_min: 360, skip_min: 360 } });
+    const openAt = new Date(Date.now() - 70 * MIN).toISOString();
+    await withServer(async (base) => {
+        // Accepted 70 minutes ago, then PURPLE posts something else and MacroDroid fires again.
+        await db.updateBoss(created.id, { rift: { ...db.getBoss(created.id).rift, open_at: openAt, confirmed: true }, rift_hook_at: new Date(Date.now() - 71 * MIN).toISOString() });
+        const revision = db.getDataRevision();
+        const late = await (await hook(base, { boss_id: created.id })).json();
+        assert.equal(late.unchanged, true);
+        assert.equal(late.reason, 'repeat');
+        assert.equal(db.getDataRevision(), revision, 'no write');
+        assert.equal(db.getBoss(created.id).rift.open_at, openAt);
+
+        // Admin set the opened run by hand (no hook yet): a stray call 2 h later is still ignored.
+        await db.updateBoss(created.id, { rift_hook_at: null, rift: { ...db.getBoss(created.id).rift, open_at: new Date(Date.now() - 120 * MIN).toISOString(), confirmed: true } });
+        const stray = await (await hook(base, { boss_id: created.id })).json();
+        assert.equal(stray.reason, 'run_already_opened');
+
+        // The real next run (about 6 h later) is accepted.
+        await db.updateBoss(created.id, { rift_hook_at: new Date(Date.now() - 6 * 60 * MIN).toISOString(), rift: { ...db.getBoss(created.id).rift, open_at: new Date(Date.now() - 6 * 60 * MIN).toISOString(), confirmed: true } });
+        const next = await (await hook(base, { boss_id: created.id })).json();
+        assert.equal(next.success, true);
+        assert.notEqual(next.unchanged, true, 'a new run 6 h later is written');
+    });
+    await db.updateSettings({ riftHookEnabled: false });
+});
+
 test('rift hook sits before the session check (no login cookie needed) and uses its own secret', () => {
     const src = require('node:fs').readFileSync('server/server.js', 'utf8');
     assert.ok(src.indexOf("app.post('/api/rift/opened'") < src.indexOf('app.use(requireSession);'));

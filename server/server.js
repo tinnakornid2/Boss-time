@@ -2368,12 +2368,20 @@ app.post('/api/rift/opened', async (req, res) => {
         : Number.isFinite(savedSec) ? Math.max(0, Math.min(600, savedSec)) : 0;
     const now = Date.now();
     const lobbyMs = Math.floor((now - delaySec * 1000) / 1000) * 1000; // exact to the second
-    // MacroDroid can fire 2–3 times for one notification (PURPLE re-posts it). Any call within
-    // 20 minutes of the last accepted one is a repeat: no write, even if Admin has since moved
-    // the time (owner 2026-12-07), so a repeat never overwrites Admin's fix.
+    // The Maluk notification stays in the phone's list, and MacroDroid fires again whenever PURPLE
+    // posts or updates any other notification (13:36, 14:03, 14:41 on 2026-12-07). A real next run
+    // is never sooner than one lobby-to-lobby gap (about 6 h), so for half that gap after the last
+    // accepted call, or after the opened run Admin set, every call is a repeat: no write, and it
+    // never overwrites Admin's fix (owner 2026-12-07).
+    const quietMs = Math.max(RIFT_HOOK_DUPLICATE_MS,
+        Math.min(RiftSchedule.cycleMinutes(boss.rift || {}), RiftSchedule.skipMinutes(boss.rift || {})) * 60 * 1000 / 2);
     const lastHookMs = Date.parse(boss.rift_hook_at || '');
-    if (Number.isFinite(lastHookMs) && Math.abs(now - lastHookMs) < RIFT_HOOK_DUPLICATE_MS) {
+    if (Number.isFinite(lastHookMs) && Math.abs(now - lastHookMs) < quietMs) {
         return res.json({ success: true, unchanged: true, reason: 'repeat', hook_at: new Date(lastHookMs).toISOString() });
+    }
+    const openedAt = boss.rift && boss.rift.confirmed === true ? Date.parse(boss.rift.open_at || '') : NaN;
+    if (Number.isFinite(openedAt) && Math.abs(now - openedAt) < quietMs) {
+        return res.json({ success: true, unchanged: true, reason: 'run_already_opened', open_at: new Date(openedAt).toISOString() });
     }
     const current = RiftSchedule.riftState(boss.rift || {}, now);
     if (current && boss.rift && boss.rift.confirmed === true && current.k === 0 && Math.abs(current.lobbyAt - lobbyMs) <= RIFT_HOOK_DUPLICATE_MS) {
