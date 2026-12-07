@@ -2330,7 +2330,8 @@ app.post('/api/report/after-log', async (req, res) => {
 // Admin pressing ✅ with the lobby time. Authenticated by RIFT_HOOK_SECRET (header
 // x-rift-hook-secret), not a session. The notification comes when the lobby opens (owner,
 // 2026-12-07), so the lobby is the request time to the second; an optional delay_min moves it
-// back. A repeat notification for a run already marked opened within 20 minutes writes nothing.
+// back. A repeat within 20 minutes of the last accepted call, or for a run already marked
+// opened within 20 minutes, writes nothing.
 function hasValidRiftHookSecret(req) {
     const expected = String(process.env.RIFT_HOOK_SECRET || '');
     const provided = String(req.headers['x-rift-hook-secret'] || '');
@@ -2367,6 +2368,13 @@ app.post('/api/rift/opened', async (req, res) => {
         : Number.isFinite(savedSec) ? Math.max(0, Math.min(600, savedSec)) : 0;
     const now = Date.now();
     const lobbyMs = Math.floor((now - delaySec * 1000) / 1000) * 1000; // exact to the second
+    // MacroDroid can fire 2–3 times for one notification (PURPLE re-posts it). Any call within
+    // 20 minutes of the last accepted one is a repeat: no write, even if Admin has since moved
+    // the time (owner 2026-12-07), so a repeat never overwrites Admin's fix.
+    const lastHookMs = Date.parse(boss.rift_hook_at || '');
+    if (Number.isFinite(lastHookMs) && Math.abs(now - lastHookMs) < RIFT_HOOK_DUPLICATE_MS) {
+        return res.json({ success: true, unchanged: true, reason: 'repeat', hook_at: new Date(lastHookMs).toISOString() });
+    }
     const current = RiftSchedule.riftState(boss.rift || {}, now);
     if (current && boss.rift && boss.rift.confirmed === true && current.k === 0 && Math.abs(current.lobbyAt - lobbyMs) <= RIFT_HOOK_DUPLICATE_MS) {
         return res.json({ success: true, unchanged: true, lobby_at: new Date(current.lobbyAt).toISOString() });

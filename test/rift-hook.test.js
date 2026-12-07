@@ -111,6 +111,25 @@ test('rift hook: Admin sets how late PURPLE is on the rift (hook_delay_sec), no 
     assert.match(src, /hook_delay_sec: form\.elements\.hook_delay_sec \? num\('hook_delay_sec'\) : 0/);
 });
 
+test('rift hook: a repeat within 20 min never overwrites a time Admin has moved (MacroDroid fires 2-3 times)', async () => {
+    process.env.RIFT_HOOK_SECRET = SECRET;
+    await db.updateSettings({ riftHookEnabled: true });
+    const created = await db.createBoss({ name: 'Hook Rift Repeat', location: 'Test', kind: 'rift', rift: { lobby_min: 1 } });
+    await withServer(async (base) => {
+        assert.equal((await hook(base, { boss_id: created.id })).status, 200);
+        // Admin moves the run far away (more than 20 minutes) right after the notification.
+        const moved = new Date(Date.now() - 2 * 60 * MIN).toISOString();
+        await db.updateBoss(created.id, { rift: { ...db.getBoss(created.id).rift, open_at: moved, close_at: null, confirmed: true } });
+        const revision = db.getDataRevision();
+        const again = await (await hook(base, { boss_id: created.id })).json();
+        assert.equal(again.unchanged, true);
+        assert.equal(again.reason, 'repeat');
+        assert.equal(db.getDataRevision(), revision, 'no write');
+        assert.equal(db.getBoss(created.id).rift.open_at, moved, "Admin's time stays");
+    });
+    await db.updateSettings({ riftHookEnabled: false });
+});
+
 test('rift hook sits before the session check (no login cookie needed) and uses its own secret', () => {
     const src = require('node:fs').readFileSync('server/server.js', 'utf8');
     assert.ok(src.indexOf("app.post('/api/rift/opened'") < src.indexOf('app.use(requireSession);'));
