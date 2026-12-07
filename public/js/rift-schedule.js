@@ -11,8 +11,8 @@
     'use strict';
 
     const MINUTE = 60 * 1000;
-    const DEFAULTS = Object.freeze({ lobby_min: 5, run_min: 60, closing_min: 1, cooldown_min: 360, skip_min: 360 });
-    const LIMITS = Object.freeze({ lobby_min: [0, 120], run_min: [1, 1440], closing_min: [0, 120], cooldown_min: [0, 10080], skip_min: [0, 10080] });
+    const DEFAULTS = Object.freeze({ lobby_min: 5, run_min: 60, closing_min: 1, cooldown_min: 360, skip_min: 360, hook_delay_sec: 0 });
+    const LIMITS = Object.freeze({ lobby_min: [0, 120], run_min: [1, 1440], closing_min: [0, 120], cooldown_min: [0, 10080], skip_min: [0, 10080], hook_delay_sec: [0, 600] });
 
     const isRift = (boss) => Boolean(boss && boss.kind === 'rift');
 

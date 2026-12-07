@@ -2359,10 +2359,14 @@ app.post('/api/rift/opened', async (req, res) => {
     if (db.getSettings().riftHookEnabled !== true) return res.json({ success: true, ignored: true, reason: 'disabled' });
     const boss = riftHookTarget(req.body || {});
     if (!boss) return res.status(404).json({ success: false, message: 'Rift boss not found: send boss_id' });
+    // How late PURPLE is: Admin's "PURPLE late by (sec)" on the rift (default 0), so tuning it needs
+    // no code change or deploy (owner 2026-12-07). A delay_min sent by the device overrides it.
     const delay = Number(req.body && req.body.delay_min);
-    const delayMin = Number.isFinite(delay) ? Math.max(0, Math.min(10, delay)) : 0;
+    const savedSec = Number(boss.rift && boss.rift.hook_delay_sec);
+    const delaySec = Number.isFinite(delay) ? Math.max(0, Math.min(10, delay)) * 60
+        : Number.isFinite(savedSec) ? Math.max(0, Math.min(600, savedSec)) : 0;
     const now = Date.now();
-    const lobbyMs = Math.floor((now - delayMin * 60 * 1000) / 1000) * 1000; // exact to the second
+    const lobbyMs = Math.floor((now - delaySec * 1000) / 1000) * 1000; // exact to the second
     const current = RiftSchedule.riftState(boss.rift || {}, now);
     if (current && boss.rift && boss.rift.confirmed === true && current.k === 0 && Math.abs(current.lobbyAt - lobbyMs) <= RIFT_HOOK_DUPLICATE_MS) {
         return res.json({ success: true, unchanged: true, lobby_at: new Date(current.lobbyAt).toISOString() });

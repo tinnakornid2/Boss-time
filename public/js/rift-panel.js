@@ -13,7 +13,7 @@
     const STR = {
         en: {
             title: 'Rift dungeons', add: 'Add rift boss', name: 'Boss name',
-            location: 'Rift name', chance: 'Chance %', lobby: 'Lobby (min)', run: 'Play (min)', closing: 'Closing (min)',
+            location: 'Rift name', chance: 'Chance %', lobby: 'Lobby (min)', run: 'Play (min)', closing: 'Closing (min)', hook_delay: 'PURPLE late by (sec)', hook_delay_hint: 'How many seconds after the lobby opens the PURPLE notification comes. 0 = on time.',
             cooldown: 'Wait after close (min)', create: 'Add', save: 'Save', open_time: 'Lobby opens',
             close_time: 'Close (players removed)', time_hint: 'Enter the time the lobby opens, as shown in the game, or the time players are removed from the dungeon. If you enter both, the close time is used.',
             sound: 'Alert sound for this boss (every screen)', sound_default: 'Each device\'s own choice (default)', play: 'Play sound',
@@ -41,7 +41,7 @@
         },
         th: {
             title: 'ดันเจี้ยนริฟท์', add: 'เพิ่มบอสริฟท์', name: 'ชื่อบอส',
-            location: 'ชื่อริฟท์', chance: 'โอกาส %', lobby: 'ล็อบบี้ (นาที)', run: 'เวลาเล่น (นาที)', closing: 'ปิดตัว (นาที)',
+            location: 'ชื่อริฟท์', chance: 'โอกาส %', lobby: 'ล็อบบี้ (นาที)', run: 'เวลาเล่น (นาที)', closing: 'ปิดตัว (นาที)', hook_delay: 'PURPLE แจ้งช้า (วินาที)', hook_delay_hint: 'แจ้งเตือน PURPLE มาช้ากว่าล็อบบี้เปิดกี่วินาที 0 = ตรงเวลา',
             cooldown: 'รอหลังปิด (นาที)', create: 'เพิ่ม', save: 'บันทึก', open_time: 'เวลาเปิดล็อบบี้',
             close_time: 'เวลาปิด (ตัวละครออกจากดัน)', time_hint: 'ใส่เวลาที่ล็อบบี้เปิดตามในเกม หรือเวลาที่ตัวละครถูกส่งออกจากดัน ใส่อย่างเดียวพอ ถ้าใส่ทั้งสองจะใช้เวลาปิด',
             sound: 'เสียงเตือนบอสตัวนี้ (ทุกหน้าจอ)', sound_default: 'ตามที่แต่ละเครื่องเลือก (ค่าเริ่มต้น)', play: 'ฟังเสียง',
@@ -186,6 +186,11 @@
                 numberField(tr('closing'), 'closing_min', r.closing_min)),
             hoursMinutes(tr('wait'), 'cooldown', r.cooldown_min, tr('wait_hint')),
             hoursMinutes(tr('skip_gap'), 'skip', r.skip_min, tr('skip_hint')),
+            // How late PURPLE is, so Admin can tune the hook without a code change (owner 2026-12-07).
+            h('div', { class: 'rp-grid' },
+                h('label', { class: 'rp-field' }, tr('hook_delay'),
+                    h('input', { type: 'number', name: 'hook_delay_sec', min: '0', max: '600', step: '1', value: r.hook_delay_sec ?? 0, inputmode: 'numeric' }),
+                    h('span', { class: 'rp-note' }, tr('hook_delay_hint')))),
             cycle);
         function update() {
             const form = box.closest('form');
@@ -204,7 +209,8 @@
             run_min: num('run_min'),
             closing_min: num('closing_min'),
             cooldown_min: num('cooldown_h') * 60 + num('cooldown_m'),
-            skip_min: num('skip_h') * 60 + num('skip_m')
+            skip_min: num('skip_h') * 60 + num('skip_m'),
+            hook_delay_sec: form.elements.hook_delay_sec ? num('hook_delay_sec') : 0
         };
     }
 
@@ -393,7 +399,7 @@
             #rift-panel .rp-swatch[aria-pressed=true]{outline:2px solid #fff;outline-offset:1px}
             #rift-panel .rp-custom{width:26px;height:20px;padding:0;border:1px solid #3f3f46;border-radius:5px;background:none;cursor:pointer}
             #rift-panel .rp-row{gap:6px}
-            #rift-panel .rp-mmss{display:inline-flex;align-items:center;gap:4px}#rift-panel .rp-mmss b{font:700 18px ui-monospace,Consolas,monospace}#rift-panel input.rp-mmss-part{font:600 18px ui-monospace,Consolas,monospace!important;text-align:center;width:3.2em!important;max-width:3.2em;padding:6px 4px!important}
+            #rift-panel .rp-mmss{display:inline-flex;align-items:center;align-self:flex-start;background:#18181b;border:1px solid #3f3f46;border-radius:6px;padding:4px 8px;cursor:text}#rift-panel .rp-mmss:focus-within{border-color:rgba(251,191,36,.6)}#rift-panel .rp-mmss b{font:600 16px ui-monospace,Consolas,monospace;color:#f4f4f5;padding:0 1px}#rift-panel .rp-mmss input.rp-mmss-part{font:600 16px ui-monospace,Consolas,monospace!important;text-align:center;width:2.4ch!important;max-width:2.4ch;padding:1px 0!important;border:0!important;background:transparent!important;border-radius:3px!important;caret-color:transparent}#rift-panel .rp-mmss input.rp-mmss-part::placeholder{color:#f4f4f5;opacity:1}#rift-panel .rp-mmss input.rp-mmss-part:focus{outline:none;background:#2563eb!important}#rift-panel .rp-mmss input.rp-mmss-part::selection{background:#2563eb;color:#fff}
             #rift-panel .rp-hookline{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border-radius:8px;background:rgba(124,58,237,.15);border:1px solid rgba(124,58,237,.45);font-size:11px;color:#ddd6fe}
             #rift-panel .rp-hook{cursor:pointer}
             #rift-panel .rp-hook-row{display:flex;align-items:center;gap:8px}
@@ -501,12 +507,16 @@
             });
         }
         mm.addEventListener('keydown', (e) => {
-            if (['.', ':', ' ', ','].includes(e.key)) { e.preventDefault(); ss.focus(); }
+            if (['.', ':', ' ', ',', 'ArrowRight'].includes(e.key)) { e.preventDefault(); ss.focus(); }
         });
         ss.addEventListener('keydown', (e) => {
             if (e.key === 'Backspace' && !ss.value) { e.preventDefault(); mm.focus(); }
+            if (e.key === 'ArrowLeft') { e.preventDefault(); mm.focus(); }
             if (['.', ':', ' ', ','].includes(e.key)) e.preventDefault();
         });
+        // Looks and works like the boss time box: one box, the clicked part highlighted.
+        const box = h('span', { class: 'rp-mmss' }, mm, h('b', null, ':'), ss);
+        box.addEventListener('mousedown', (e) => { if (e.target === box || e.target.tagName === 'B') { e.preventDefault(); mm.focus(); } });
         function update() {
             const value = input.value.trim();
             if (!value) { preview.textContent = ''; return; }
@@ -518,7 +528,7 @@
             preview.textContent = say('remaining_preview', { lobby: clock(iso(s.lobbyAt)), close: clock(iso(s.closeAt)) });
         }
         return h('div', { class: 'rp-field rp-remaining' }, h('span', null, say('remaining')),
-            h('span', { class: 'rp-mmss' }, mm, h('b', null, ':'), ss), input, preview);
+            box, input, preview);
     }
 
     function remainingRift(form, rift) {

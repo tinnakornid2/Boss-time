@@ -92,6 +92,25 @@ test('rift hook: a delay_min of 2 puts the lobby two minutes back, capped at 10'
     });
 });
 
+test('rift hook: Admin sets how late PURPLE is on the rift (hook_delay_sec), no code change needed', async () => {
+    process.env.RIFT_HOOK_SECRET = SECRET;
+    await db.updateSettings({ riftHookEnabled: true });
+    const created = await db.createBoss({ name: 'Hook Rift Late', location: 'Test', kind: 'rift', rift: { lobby_min: 1, hook_delay_sec: 90 } });
+    assert.equal(db.getBoss(created.id).rift.hook_delay_sec, 90, 'saved with the rift');
+    await withServer(async (base) => {
+        const before = Date.now();
+        assert.equal((await hook(base, { boss_id: created.id })).status, 200);
+        const stored = db.getBoss(created.id);
+        const lobby = Date.parse(stored.rift_hook_lobby_at);
+        assert.ok(lobby <= before - 89 * 1000 && lobby >= before - 92 * 1000, 'lobby 90 s before the notification');
+        assert.equal(stored.rift.hook_delay_sec, 90, 'the setting survives the hook write');
+    });
+    await db.updateSettings({ riftHookEnabled: false });
+    const src = require('node:fs').readFileSync('public/js/rift-panel.js', 'utf8');
+    assert.match(src, /name: 'hook_delay_sec'/, 'the field is in the rift dialog');
+    assert.match(src, /hook_delay_sec: form\.elements\.hook_delay_sec \? num\('hook_delay_sec'\) : 0/);
+});
+
 test('rift hook sits before the session check (no login cookie needed) and uses its own secret', () => {
     const src = require('node:fs').readFileSync('server/server.js', 'utf8');
     assert.ok(src.indexOf("app.post('/api/rift/opened'") < src.indexOf('app.use(requireSession);'));

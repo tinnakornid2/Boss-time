@@ -7,7 +7,7 @@ const iso = (ms) => new Date(ms).toISOString();
 const maluk = (times) => ({ ...DEFAULTS, ...times });
 
 test('defaults: 5 lobby, 60 run, 1 closing, 6 h wait after a spawn, 6 h lobby to lobby after no spawn', () => {
-    assert.deepEqual({ ...DEFAULTS }, { lobby_min: 5, run_min: 60, closing_min: 1, cooldown_min: 360, skip_min: 360 });
+    assert.deepEqual({ ...DEFAULTS }, { lobby_min: 5, run_min: 60, closing_min: 1, cooldown_min: 360, skip_min: 360, hook_delay_sec: 0 });
 });
 
 test('a rift with no open or close time is Unset', () => {
