@@ -27,7 +27,7 @@ test('a Spawned rift is NOW from the lobby until the real close, then counts dow
     const r = rift({ open_at: iso(at('10:00')), confirmed: true });
     const lobby = projectRift(r, at('09:57'));
     assert.equal(lobby.rift_phase, 'LOBBY');
-    assert.equal(lobby.pinned_alive, false, 'the lobby uses the normal five-minute NOW window');
+    assert.equal(lobby.pinned_alive, true, 'a Spawned run is NOW from its lobby');
     assert.equal(lobby.next_spawn, iso(at('09:55')));
     const open = projectRift(r, at('10:30'));
     assert.equal(open.pinned_alive, true);
@@ -39,10 +39,13 @@ test('a Spawned rift is NOW from the lobby until the real close, then counts dow
     assert.equal(after.next_spawn, iso(at('17:01')));
 });
 
-test('an entered time (not Spawned) shows NOW for the lobby five minutes only, then the next run', () => {
-    // Owner: only Spawned keeps NOW until the close; an entered time still counts as spawned.
+test('a run nobody marked never shows NOW: at its lobby the next run is shown', () => {
+    // Owner 2026-12-08: NOW only with a PURPLE notification or ✅; otherwise it did not spawn.
     const r = rift({ open_at: iso(at('10:00')) });
-    assert.equal(projectRift(r, at('09:57')).next_spawn, iso(at('09:55')));
+    assert.equal(projectRift(r, at('09:50')).next_spawn, iso(at('09:55')), 'counts down to the lobby');
+    const lobby = projectRift(r, at('09:55'));
+    assert.equal(lobby.pinned_alive, false);
+    assert.equal(lobby.next_spawn, iso(at('17:01')), 'no NOW: straight on to the next run');
     const open = projectRift(r, at('10:30'));
     assert.equal(open.pinned_alive, false);
     assert.equal(open.rift_phase, 'OPEN', 'the real phase stays visible');
@@ -74,10 +77,10 @@ test('auto-advance never touches a rift, even with a stale stored next_spawn', (
 
 test('the report never auto-advances a rift by its interval', () => {
     const now = at('09:58');
-    const report = bossReport.buildReport({ bosses: [projectRift(rift({ open_at: iso(at('10:00')) }), now)] }, now, {});
+    const report = bossReport.buildReport({ bosses: [projectRift(rift({ open_at: iso(at('10:00')), confirmed: true }), now)] }, now, {});
     const row = report.normal.find(r => r.id === 9001);
     assert.equal(row.spawnMs, at('09:55'));
-    assert.equal(row.status, 'now');
+    assert.equal(row.status, 'alive', 'a Spawned run is pinned from its lobby');
 });
 
 // ---------- push timing ----------
@@ -91,12 +94,14 @@ test('push alerts a rift 5 minutes before the lobby and at the lobby, not at sta
     assert.equal(items(at('11:01'))[0].spawnMs, at('17:01'));
 });
 
-test('a rift with no lobby still alerts at its start', () => {
-    const r = rift({ open_at: iso(at('10:00')), lobby_min: 0 });
+test('a rift with no lobby alerts at its start only when it spawned', () => {
     const nowMs = at('10:00') + 20 * 1000;
-    const list = push.collectItems({ bosses: [projectRift(r, nowMs)], nowMs, calculateBossAutoAdvance: db.calculateBossAutoAdvance });
-    assert.equal(list.length, 1);
-    assert.equal(list[0].spawnMs, at('10:00'));
+    const listFor = (r) => push.collectItems({ bosses: [projectRift(r, nowMs)], nowMs, calculateBossAutoAdvance: db.calculateBossAutoAdvance });
+    const spawned = listFor(rift({ open_at: iso(at('10:00')), lobby_min: 0, confirmed: true }));
+    assert.equal(spawned.length, 1);
+    assert.equal(spawned[0].spawnMs, at('10:00'));
+    const unmarked = listFor(rift({ open_at: iso(at('10:00')), lobby_min: 0 }));
+    assert.ok(unmarked.every(item => item.spawnMs !== at('10:00')), 'nobody marked: no spawn alert');
 });
 
 // ---------- routes ----------
@@ -431,4 +436,9 @@ test('a repeated Spawned does not write again (cost rule)', async () => {
         }
         assert.equal(db.getBoss(created.id).rift.skip, true);
     });
+});
+
+test('the dashboard plays no spawned sound for a rift lobby nobody marked', () => {
+    const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'public', 'js', 'realtime-alerts.js'), 'utf8');
+    assert.match(src, /kind === 'boss' && item\.kind === 'rift' && !item\.pinned_alive\) continue;/);
 });

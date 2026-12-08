@@ -195,16 +195,34 @@ test('owner history 2026-12-04/05: lobby 12:23 spawned, two runs not spawned, re
     assert.equal(riftState(rift, day('02:40', '05')).lobbyAt, day('07:29', '05'));
 });
 
-test('a run nobody marked keeps its phases but is never pinned: NOW only in the lobby five minutes', () => {
+test('Maluk 2026-12-08: a run nobody marked shows no NOW; PURPLE or ✅ shows NOW from lobby to close', () => {
+    // As set by the owner: lobby 1 min. Anchored (PURPLE) run started 04:38:57 Thailand.
+    const rift = normalizeRift({ open_at: '2026-12-07T21:38:57.000Z', lobby_min: 1, run_min: 60, closing_min: 1, cooldown_min: 360, skip_min: 360 });
+    const boss = { id: 269, kind: 'rift', name: 'Maluk', rift: { ...rift, confirmed: true } };
+    const lobby = Date.parse('2026-12-08T10:39:57.000Z'); // 17:39:57 Thailand, nobody marked
+    assert.equal(projectRift(boss, lobby - 1000).next_spawn, new Date(lobby).toISOString(), 'counts down to the lobby');
+    const atLobby = projectRift(boss, lobby);
+    assert.equal(atLobby.pinned_alive, false);
+    assert.equal(atLobby.next_spawn, new Date(lobby + 360 * 60 * 1000).toISOString(), 'no NOW: straight on to the next run (6 h)');
+    // PURPLE (or ✅) on that run: NOW from its lobby until the real close.
+    const spawned = { ...boss, rift: { ...rift, open_at: new Date(lobby + 60 * 1000).toISOString(), confirmed: true } };
+    assert.equal(projectRift(spawned, lobby + 1000).pinned_alive, true);
+    assert.equal(projectRift(spawned, lobby + 1000).next_spawn, new Date(lobby).toISOString());
+    assert.equal(projectRift(spawned, lobby + 61 * 60 * 1000 + 30 * 1000).pinned_alive, true, 'still NOW while closing');
+    assert.equal(projectRift(spawned, lobby + 62 * 60 * 1000 + 1000).pinned_alive, false, 'after the close: next run');
+});
+
+test('a run nobody marked keeps its phases but is never pinned: never NOW', () => {
     const rift = normalizeRift({ open_at: iso(at('10:00')) });
     assert.equal(riftState(rift, at('17:03')).phase, 'LOBBY');
     assert.equal(riftState(rift, at('17:30')).phase, 'OPEN');
     assert.equal(riftState(rift, at('18:06') + 30 * 1000).phase, 'CLOSING');
     const boss = { id: 1, kind: 'rift', name: 'Maluk', rift };
-    assert.equal(projectRift(boss, at('17:03')).next_spawn, iso(at('17:01')));
+    assert.equal(projectRift(boss, at('16:59')).next_spawn, iso(at('17:01')), 'counts down to the lobby');
+    assert.equal(projectRift(boss, at('17:03')).next_spawn, iso(at('23:01')), 'no NOW in the lobby either');
     const open = projectRift(boss, at('17:30'));
     assert.equal(open.pinned_alive, false);
-    assert.equal(open.next_spawn, iso(at('23:01')), 'shows the next run once the lobby NOW is over');
+    assert.equal(open.next_spawn, iso(at('23:01')), 'shows the next run');
     const after = riftState(rift, at('18:08'));
     assert.equal(after.phase, 'CLOSED');
     assert.equal(after.startAt, at('23:06'));

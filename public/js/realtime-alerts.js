@@ -3150,6 +3150,9 @@ function ensureDownloadAppButton() {
             }
             if (diff <= 0 && diff > -90000 && !state.alerted.has(spawnKey)) {
                 state.alerted.add(spawnKey);
+                // Rift (owner 2026-12-08): a lobby nobody marked did not spawn, so no spawned sound
+                // or notice. PURPLE plays its own 'rift_opened' sound; ✅ pins the row as NOW.
+                if (kind === 'boss' && item.kind === 'rift' && !item.pinned_alive) continue;
                 const selected = justSpawnedSoundKey();
                 if (selected !== 'off') {
                     playSound(selected === 'default' ? '/just-spawned.mp3' : soundPath(selected, '/just-spawned.mp3'));

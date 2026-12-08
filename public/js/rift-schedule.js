@@ -6,7 +6,7 @@
 // opens cooldown_min after the close (Maluk 7 h 06 min lobby to lobby). After a run where it did not
 // spawn the gap is shorter and Admin sets it: skip_min, lobby to lobby (owner's choice 2026-12-05: default 6 h).
 // The game adds a random few to ~30 minutes, so Admin corrects with the real lobby time.
-// A run nobody marks counts as Not spawned. Only Spawned (confirmed) pins NOW until the close.
+// A run nobody marks counts as Not spawned and never shows NOW. Only Spawned (PURPLE or ✅) shows NOW, from lobby to close.
 (function (root) {
     'use strict';
 
@@ -208,15 +208,14 @@
         return { ...cleanDurations(rift), open_at: new Date(startMs).toISOString(), close_at: null, confirmed: true };
     }
 
-    const NOW_WINDOW_MS = 5 * MINUTE;
     const iso = (ms) => new Date(ms).toISOString();
 
     /**
      * The boss as every screen sees it. The stored rift keeps next_spawn null; outbound lists get
      * next_spawn = lobby of the run shown, so the dashboard, alerts, push and HUD need no rift code.
-     * A Spawned run is pinned (NOW) from the end of its lobby's NOW window until the real close,
-     * with rift_close_at for the countdown. Any other run shows NOW only for the lobby's five
-     * minutes, then the next run is shown. rift_phase is the real phase. Non-rift bosses unchanged.
+     * A Spawned run (PURPLE or ✅) is pinned (NOW) from its lobby until the real close, with
+     * rift_close_at for the countdown. A run nobody marked never shows NOW: once its lobby time
+     * comes, the next run is shown. rift_phase is the real phase. Non-rift bosses unchanged.
      */
     function projectRift(boss, nowMs) {
         if (!isRift(boss)) return boss;
@@ -234,9 +233,11 @@
         if (!s) {
             return { ...base, next_spawn: null, pinned_alive: false, rift_phase: null, rift_confirmed: false, rift_lobby_at: null, rift_start_at: null, rift_end_at: null, rift_close_at: null };
         }
-        const afterNowWindow = s.phase !== 'CLOSED' && nowMs >= s.lobbyAt + NOW_WINDOW_MS;
-        const pinned = afterNowWindow && s.confirmed;
-        const shown = afterNowWindow && !pinned ? riftState(rift, s.closeAt) : s;
+        // Owner 2026-12-08: NOW only for a Spawned run (PURPLE notification or ✅), from its lobby to
+        // its close. A run nobody marked did not spawn: no NOW at all, count down to the next run.
+        const running = s.phase !== 'CLOSED';
+        const pinned = running && s.confirmed;
+        const shown = running && !pinned ? riftState(rift, s.closeAt) : s;
         return {
             ...base,
             next_spawn: iso(shown.lobbyAt),
