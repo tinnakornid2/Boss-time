@@ -580,7 +580,11 @@ module.exports = {
         return created;
     },
 
-    // A new server gets a copy of every main-server normal boss, with no times (Unset).
+    // A new server starts as a copy of the main server (owner 2026-12-14: "คัดลอกไปด้วยทั้งหมด"):
+    // - normal bosses: linked roster copies (shared_id), Unset;
+    // - invasion bosses: own copies, Unset; rift bosses: own copies of the schedule, without the
+    //   main server's Spawned mark; events: own copies. These are not linked to the main server.
+    // Bosses are written in one multipath update, events in one write.
     async copyRosterToServer(serverId) {
         const id = String(serverId || '');
         if (!id || id === 'main') return 0;
@@ -590,6 +594,44 @@ module.exports = {
         const now = new Date().toISOString();
         const changes = {};
         const roster = store.bosses.filter(b => !b.server_id && !b.is_invasion && b.kind !== 'rift' && !has.has(Number(b.id)));
+        const firstCopy = !store.bosses.some(b => String(b.server_id || '') === id);
+        const ownCopies = firstCopy ? store.bosses.filter(b => !b.server_id && (b.is_invasion || b.kind === 'rift')) : [];
+        for (const src of ownCopies) {
+            const copy = {
+                ...src,
+                id: nextId++,
+                last_kill_time: null,
+                next_spawn: null,
+                auto_advanced: false,
+                post_maintenance: false,
+                pinned_alive: false,
+                pre_spawned: false,
+                pre_spawn_expires_at: null,
+                alerted_by: null,
+                server_id: id,
+                created_at: now,
+                updated_at: now
+            };
+            delete copy.shared_id;
+            if (src.kind === 'rift' && src.rift) {
+                const rift = { ...src.rift };
+                delete rift.confirmed; // a Spawned mark belongs to the server it was seen on
+                copy.rift = rift;
+            }
+            store.bosses.push(copy);
+            changes[store.bosses.length - 1] = copy;
+        }
+        let eventsCopied = 0;
+        if (firstCopy && !(store.allEvents || []).some(e => String(e.server_id || '') === id)) {
+            if (!store.allEvents) store.allEvents = [];
+            let nextEventId = store.allEvents.reduce((max, e) => Math.max(max, e.id || 0), 0) + 1;
+            for (const src of store.allEvents.filter(e => !e.server_id)) {
+                const copy = { ...src, id: nextEventId++, server_id: id, done_on: null, pinned_alive: false, pre_spawned: false, post_maintenance: false, created_at: now, updated_at: now };
+                copy.next_spawn = calculateNextEventSpawn(copy, new Date());
+                store.allEvents.push(copy);
+                eventsCopied++;
+            }
+        }
         for (const src of roster) {
             const copy = {
                 id: nextId++,
@@ -615,11 +657,18 @@ module.exports = {
             store.bosses.push(copy);
             changes[store.bosses.length - 1] = copy;
         }
-        if (!roster.length) return 0;
+        const bossesCopied = Object.keys(changes).length;
+        if (!bossesCopied && !eventsCopied) return { bosses: 0, events: 0 };
         save();
-        await firebase.syncBossUpdates(changes);
-        googleSheets.mirrorMutation('batch_update_bosses', { bosses: changes }, store.meta?.dataRevision, store.settings);
-        return roster.length;
+        if (bossesCopied) {
+            await firebase.syncBossUpdates(changes);
+            googleSheets.mirrorMutation('batch_update_bosses', { bosses: changes }, store.meta?.dataRevision, store.settings);
+        }
+        if (eventsCopied) {
+            await firebase.syncAllEvents(store.allEvents);
+            googleSheets.mirrorMutation('update_events', { events: store.allEvents }, store.meta?.dataRevision, store.settings);
+        }
+        return { bosses: bossesCopied, events: eventsCopied };
     },
 
     // Delete several bosses (a roster boss on every server) with one full-array write.

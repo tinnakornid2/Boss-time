@@ -70,11 +70,16 @@ test('Admin adds a server; normal bosses are shared, invasion, events and settin
         assert.equal(added.success, true);
         const id = added.id;
         assert.match(id, /^s\d+$/);
-        assert.equal(added.copied, mainNormal.length, 'the new server starts with the normal-boss roster');
+        const mainEvents = (mainBefore.allEvents || []).length;
+        assert.deepEqual(added.copied, { bosses: mainBefore.bosses.length, events: mainEvents }, 'the new server starts as a copy of main');
 
         let other = await poll(base, id);
-        assert.deepEqual(other.bosses.map(b => b.name).sort(), mainNormal.map(b => b.name).sort());
-        assert.ok(other.bosses.every(b => !b.next_spawn && !b.is_invasion), 'copies start Unset, no invasion');
+        assert.deepEqual(other.bosses.map(b => b.name).sort(), mainBefore.bosses.map(b => b.name).sort(), 'normal, invasion and rift bosses copied');
+        assert.equal(other.bosses.filter(b => b.is_invasion).length, mainBefore.bosses.filter(b => b.is_invasion).length);
+        assert.equal((other.allEvents || []).length, mainEvents, 'events copied');
+        assert.ok(other.bosses.filter(b => b.kind !== 'rift').every(b => !b.last_kill_time), 'copies start Unset');
+        const mainInvCopy = db.getBosses().find(b => b.server_id === id && b.is_invasion);
+        if (mainInvCopy) assert.equal(mainInvCopy.shared_id, undefined, 'invasion copies are not linked to main');
 
         // Admin on the Eloni 2 page adds a normal boss, an invasion boss and an event.
         const h = { 'x-tracker-server': id };
@@ -92,7 +97,7 @@ test('Admin adds a server; normal bosses are shared, invasion, events and settin
         assert.equal(mainVal.next_spawn, null, 'other servers start Unset');
         assert.ok(other.bosses.some(b => b.name === 'Srv2 Medusa'));
         assert.ok(!main.bosses.some(b => b.name === 'Srv2 Medusa'), 'invasion bosses stay on their server');
-        assert.deepEqual(other.allEvents.map(e => e.name), ['Srv2 Siege']);
+        assert.ok(other.allEvents.some(e => e.name === 'Srv2 Siege'));
         assert.ok(!(main.allEvents || []).some(e => e.name === 'Srv2 Siege'), 'events stay on their server');
         assert.equal(other.invasionLabel, 'K1');
         assert.equal(other.invasionColor, '#ec4899');
@@ -135,7 +140,7 @@ test('Admin adds a server; normal bosses are shared, invasion, events and settin
         // Deleting the server removes its bosses and events; main data stays.
         assert.equal((await send(base, 'DELETE', '/servers/main', 'admin')).status, 400);
         const removed = await (await send(base, 'DELETE', `/servers/${id}`, 'admin')).json();
-        assert.deepEqual(removed.removed, { bosses: mainNormal.length + 1, events: 1 });
+        assert.deepEqual(removed.removed, { bosses: mainBefore.bosses.length + 1, events: mainEvents + 1 });
         assert.equal(db.getBosses().filter(b => b.server_id === id).length, 0);
         assert.equal((await poll(base)).bosses.length, mainBefore.bosses.length);
         assert.equal((await poll(base, id)).currentServer, 'main', 'a deleted server falls back to main');
@@ -243,4 +248,20 @@ test('push: an announcement goes only to devices following its server, with the 
     const msg = push.buildAnnouncementMessage({ message: 'Boss rush' }, 'en', server);
     assert.match(msg.title, /Eloni 2: Boss rush/);
     assert.match(push.buildAnnouncementMessage({ message: 'Boss rush' }, 'en').title, /^📢 Boss rush$/);
+});
+
+test('a new server copies rift bosses with their schedule but not the Spawned mark', async () => {
+    await withServer(async (base) => {
+        const openAt = new Date(Date.now() + 60 * MIN).toISOString();
+        const rift = await db.createBoss({ name: 'Copy Rift', kind: 'rift', rift: { open_at: openAt, confirmed: true } });
+        const { id } = await (await send(base, 'POST', '/servers', 'admin', { name: 'Rift Copy' })).json();
+        const copy = db.getBosses().find(b => b.server_id === id && b.name === 'Copy Rift');
+        assert.ok(copy, 'rift copied');
+        assert.equal(copy.kind, 'rift');
+        assert.equal(copy.rift.open_at, openAt);
+        assert.equal(copy.rift.confirmed, undefined);
+        assert.equal(db.getBoss(rift.id).rift.confirmed, true, 'main rift unchanged');
+        await send(base, 'DELETE', `/servers/${id}`, 'admin');
+        await db.deleteBoss(rift.id);
+    });
 });
