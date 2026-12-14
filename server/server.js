@@ -2105,9 +2105,13 @@ function getSessionData(req) {
     return data ? { role: data.role, guestId: data.guestId || null, pfp: data.pfp || '', server: data.server || null } : null;
 }
 
-// The server a password-locked session belongs to (null: main-server login, may switch servers).
+// The server a session is locked to (owner 2026-12-15: "แอทมินจะต้องมีแถบเซิฟไห้เลือก แต่เมมเบอร์
+// จะเห็นแค่บอสตัวเอง"). Admin: null, may switch servers. Member and guest: the server of the
+// password they used; the old Member password and main guest passes mean the main server.
 function sessionServer(req) {
-    return getSessionData(req)?.server || null;
+    const session = getSessionData(req);
+    if (!session) return null;
+    return session.server || (session.role === 'admin' ? null : 'main');
 }
 
 function getSessionRole(req) {

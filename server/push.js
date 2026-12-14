@@ -218,9 +218,21 @@ function collectItems({ bosses = [], events = [], hideInvasion = false, invasion
     return items;
 }
 
-// A device logged in with a server's own password follows only that server (game servers).
+// Game servers: only Admin chooses servers. A Member or guest device follows only the server of
+// the password it logged in with (the old Member password: main).
+function lockedServer(who) {
+    if (!who || who.role === 'admin') return null;
+    return who.server ? String(who.server) : 'main';
+}
+
 function lockPrefs(prefs, session) {
-    return session && session.server ? { ...prefs, servers: [String(session.server)] } : prefs;
+    const locked = lockedServer(session);
+    return locked ? { ...prefs, servers: [locked] } : prefs;
+}
+
+// The prefs a stored device record is sent with (the lock also covers records saved earlier).
+function recordPrefs(record) {
+    return lockPrefs(normalizePrefs(record.prefs), record);
 }
 
 function followsServer(prefs, serverId) {
@@ -514,7 +526,7 @@ async function tick({ bosses, events, hideInvasion, invasionLabel = '', servers 
         // Skip rather than delete: settings may not be loaded yet on a cold instance, and a
         // device that logs in again refreshes its record.
         if (!isRecordAuthorized(record)) continue;
-        const prefs = normalizePrefs(record.prefs);
+        const prefs = recordPrefs(record);
         for (const alert of dueAlertsForPrefs(prefs, items, windowStart, windowEnd)) {
             const message = buildAlertMessage(alert, prefs.lang);
             const sentKey = `${id}|${message.tag}`;
@@ -539,7 +551,7 @@ async function sendAdminAlert(boss, { hideInvasion = false, invasionLabel = '', 
         const jobs = [];
         for (const [id, record] of subscriptions.entries()) {
             if (!isRecordAuthorized(record)) continue;
-            const prefs = normalizePrefs(record.prefs);
+            const prefs = recordPrefs(record);
             if (!prefs.adminAlerts || prefs.mutedIds.includes(`boss_${boss.id}`) || inQuietHours(prefs, nowMs)) continue;
             if (boss.is_invasion && prefs.invasion === false) continue;
             if (server && !followsServer(prefs, server.id)) continue;
@@ -560,7 +572,7 @@ async function sendAnnouncement(announcement, { server = null, nowMs = Date.now(
         const jobs = [];
         for (const [id, record] of subscriptions.entries()) {
             if (!isRecordAuthorized(record)) continue;
-            const prefs = normalizePrefs(record.prefs);
+            const prefs = recordPrefs(record);
             if (prefs.announcements === false || inQuietHours(prefs, nowMs)) continue;
             // Each server announces to the devices that follow it (main: every device by default).
             if (server && !followsServer(prefs, server.id)) continue;

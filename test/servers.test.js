@@ -27,7 +27,7 @@ const send = (base, method, url, role, body, headers = {}) => fetch(`${base}${ur
     body: body === undefined ? undefined : JSON.stringify(body)
 });
 const poll = async (base, serverId) => (await fetch(`${base}/poll`, {
-    headers: { Cookie: cookie('member'), ...(serverId ? { 'x-tracker-server': serverId } : {}) }
+    headers: { Cookie: cookie('admin'), ...(serverId ? { 'x-tracker-server': serverId } : {}) }
 })).json();
 
 // ---------- servers module ----------
@@ -142,7 +142,7 @@ test('Admin adds a server: a full copy of main, then every boss, event and setti
 test('the dashboard page keeps the server in its URL and lists the servers', async () => {
     await withServer(async (base) => {
         const added = await (await send(base, 'POST', '/servers', 'admin', { name: 'Kain 5' })).json();
-        const res = await fetch(`${base}/?server=${added.id}`, { headers: { Cookie: cookie('member'), 'X-Inertia': 'true', Accept: 'application/json' } });
+        const res = await fetch(`${base}/?server=${added.id}`, { headers: { Cookie: cookie('admin'), 'X-Inertia': 'true', Accept: 'application/json' } });
         const page = await res.json();
         assert.equal(page.url, `/?server=${added.id}`);
         assert.equal(page.props.currentServer, added.id);
@@ -370,4 +370,37 @@ test('the browser keeps Display, Audio and Invasion settings per server; Admin-t
     assert.equal(localStorage.m.get('dashboard.adminHoverActions'), 'false', 'Admin-tab settings are shared');
     localStorage.removeItem('dashboard.alertVolume');
     assert.equal(localStorage.getItem('dashboard.alertVolume'), null, 'a reset means default on this server');
+});
+
+test('the old Member password and main guest passes see only the main server; Admin may switch', async () => {
+    await withServer(async (base) => {
+        const { id } = await (await send(base, 'POST', '/servers', 'admin', { name: 'Hidden' })).json();
+        for (const role of ['member']) {
+            const data = await (await send(base, 'GET', '/poll', role, undefined, { 'x-tracker-server': id })).json();
+            assert.equal(data.currentServer, 'main', `${role} stays on main`);
+            assert.deepEqual(data.servers.map(s => s.id), ['main'], 'no server bar for Member');
+            assert.ok(data.bosses.every(b => !b.server_id));
+        }
+        const admin = await (await send(base, 'GET', '/poll', 'admin', undefined, { 'x-tracker-server': id })).json();
+        assert.equal(admin.currentServer, id, 'Admin opens any server');
+        assert.ok(admin.servers.length >= 2);
+        await send(base, 'DELETE', `/servers/${id}`, 'admin');
+    });
+});
+
+test('push: Member and guest devices follow only their own server; Admin follows what it picks', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'server', 'push.js'), 'utf8');
+    assert.match(src, /function lockedServer\(who\)/);
+    const now = Date.parse('2026-12-15T12:00:00Z');
+    const spawn = new Date(now + 5 * MIN + 20000).toISOString();
+    const servers = [{ id: 'main', main: true, name: 'Main', invasionLabel: 'L3', hideInvasionBosses: false }, { id: 's7', name: 'Seven', invasionLabel: 'K1', hideInvasionBosses: false }];
+    const bosses = [
+        { id: 1, name: 'Valefar', next_spawn: spawn, last_kill_time: 'x', interval: 60 },
+        { id: 9, name: 'Valefar', server_id: 's7', next_spawn: spawn, last_kill_time: 'x', interval: 60 }
+    ];
+    const items = push.collectItems({ bosses, events: [], servers, nowMs: now, calculateBossAutoAdvance: b => b });
+    const titles = (servers_) => push.dueAlertsForPrefs(push.normalizePrefs({ servers: servers_, leads: [5] }), items, now - 40000, now + 20001)
+        .map(a => push.buildAlertMessage(a, 'en').title);
+    assert.deepEqual(titles(['main', 's7']), ['⏳ Valefar, Seven Valefar in 5 min'], 'one message, each server named');
+    assert.deepEqual(titles(['s7']), ['⏳ Seven Valefar in 5 min']);
 });
