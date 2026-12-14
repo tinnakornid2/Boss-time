@@ -26,7 +26,10 @@ function normalizeResetConfigs(configs) {
 function getResetConfig(configs, boss) {
     if (!configs || !boss) return null;
     const idKey = bossConfigKey(boss.id);
-    return (idKey && configs[idKey]) || configs[boss.name] || null;
+    // The old name key belongs to the main server: a same-named boss on another server
+    // (owner 2026-12-14, game servers) must not pick up main's reset time.
+    const nameFallback = boss.server_id && boss.server_id !== 'main' ? null : configs[boss.name];
+    return (idKey && configs[idKey]) || nameFallback || null;
 }
 
 module.exports = { bossConfigKey, normalizeResetConfigs, getResetConfig };

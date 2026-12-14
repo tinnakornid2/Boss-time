@@ -2036,6 +2036,18 @@ function serverScopedData(req) {
     };
 }
 
+// Per-server copies of the shared settings (announcement, Admin sounds, maintenance end time).
+function serverSettingOf(server, key) {
+    if (server.main && key === 'savedMaintenanceEndTime') return db.getSavedMaintenanceEndTime() || null;
+    return Servers.serverSetting(db.getSettings(), server.id, key) || null;
+}
+
+async function setServerSetting(server, key, value) {
+    if (server.main && key === 'savedMaintenanceEndTime') return db.setSavedMaintenanceEndTime(value);
+    const update = Servers.serverSettingsUpdate(db.getSettings(), server.id, { [key]: value });
+    if (update) await db.updateSettings(update);
+}
+
 function isAuthenticated(req) {
     return Boolean(getSessionRole(req));
 }
@@ -2112,12 +2124,12 @@ function getDashboardProps(req) {
         invasionColor: scoped.invasionColor,
         servers: scoped.servers,
         currentServer: scoped.currentServer,
-        announcement: settings.announcement || null,
-        sharedSounds: settings.sharedSounds || null,
+        announcement: serverSettingOf(scoped.server, 'announcement'),
+        sharedSounds: serverSettingOf(scoped.server, 'sharedSounds'),
         riftHookEnabled: settings.riftHookEnabled === true,
         appDownloadUrl: settings.appDownloadUrl || null,
         resetTimeConfigs: db.getResetConfigs(),
-        savedMaintenanceEndTime: db.getSavedMaintenanceEndTime() || null,
+        savedMaintenanceEndTime: serverSettingOf(scoped.server, 'savedMaintenanceEndTime'),
         serverTime: Date.now(),
         dataRevision: db.getDataRevision()
     };
@@ -2586,8 +2598,8 @@ app.get('/poll', async (req, res) => {
         allEvents: scoped.allEvents,
         servers: scoped.servers,
         currentServer: scoped.currentServer,
-        announcement: settings.announcement || null,
-        sharedSounds: settings.sharedSounds || null,
+        announcement: serverSettingOf(scoped.server, 'announcement'),
+        sharedSounds: serverSettingOf(scoped.server, 'sharedSounds'),
         riftHookEnabled: settings.riftHookEnabled === true,
         appDownloadUrl: settings.appDownloadUrl || null,
         appVersion: APP_VERSION,
@@ -2595,7 +2607,7 @@ app.get('/poll', async (req, res) => {
         invasionLabel: scoped.invasionLabel,
         invasionColor: scoped.invasionColor,
         resetTimeConfigs: db.getResetConfigs(),
-        savedMaintenanceEndTime: db.getSavedMaintenanceEndTime() || null,
+        savedMaintenanceEndTime: serverSettingOf(scoped.server, 'savedMaintenanceEndTime'),
         forceReloadAt: forceReloadAt,
         liveEvent: db.getLiveEvent(),
         recentLiveEvents: db.getRecentLiveEvents(),
@@ -2942,7 +2954,8 @@ const SHARED_SOUND_SLOTS = ['announcement', 'urgent', 'double_click'];
 
 // PUT /settings/shared-sounds -> { announcement?, urgent?, double_click? } (key | null each)
 app.put('/settings/shared-sounds', requireAdmin, async (req, res) => {
-    const current = db.getSettings().sharedSounds || {};
+    const server = currentServer(req);
+    const current = serverSettingOf(server, 'sharedSounds') || {};
     const next = {};
     for (const slot of SHARED_SOUND_SLOTS) {
         const raw = req.body[slot] !== undefined ? req.body[slot] : current[slot];
@@ -2953,7 +2966,7 @@ app.put('/settings/shared-sounds', requireAdmin, async (req, res) => {
         next[slot] = sound;
     }
     const same = SHARED_SOUND_SLOTS.every(slot => (current[slot] || null) === next[slot]);
-    if (!same) await db.updateSettings({ sharedSounds: next }); // one settings key
+    if (!same) await setServerSetting(server, 'sharedSounds', next); // one settings key
     return res.json({ success: true, sharedSounds: next });
 });
 
@@ -3170,7 +3183,7 @@ app.post('/bosses/apply-reset-boss-time', requireAdmin, async (req, res) => {
             }
             return null;
         });
-        await db.setSavedMaintenanceEndTime(savedTimeStr);
+        await setServerSetting(currentServer(req), 'savedMaintenanceEndTime', savedTimeStr);
     }
     return respondInertiaOrRedirect(req, res, '/');
 });
@@ -3188,7 +3201,7 @@ app.post('/bosses/save-reset-boss-config', requireAdmin, async (req, res) => {
         if (typeof savedTime === 'string' && savedTime.includes('T')) {
             savedTime = savedTime.split('T')[1].substring(0, 5);
         }
-        await db.setSavedMaintenanceEndTime(savedTime);
+        await setServerSetting(currentServer(req), 'savedMaintenanceEndTime', savedTime);
     }
     return respondInertiaOrRedirect(req, res, '/');
 });
@@ -3214,7 +3227,7 @@ app.post('/bosses/cancel-maintenance-mode', requireAdmin, async (req, res) => {
         }
         return null;
     });
-    await db.setSavedMaintenanceEndTime(null);
+    await setServerSetting(currentServer(req), 'savedMaintenanceEndTime', null);
     return respondInertiaOrRedirect(req, res, '/');
 });
 
@@ -3236,7 +3249,7 @@ app.post('/bosses/reset-maintenance-kill-times', requireAdmin, async (req, res) 
         }
         return null;
     });
-    await db.setSavedMaintenanceEndTime(null);
+    await setServerSetting(currentServer(req), 'savedMaintenanceEndTime', null);
     return respondInertiaOrRedirect(req, res, '/');
 });
 
@@ -3345,8 +3358,9 @@ app.post('/announcement', requireAdmin, async (req, res) => {
             };
         }
     }
-    await db.updateSettings({ announcement: announcementObj });
-    if (announcementObj) await push.sendAnnouncement(announcementObj).catch(() => {});
+    const server = currentServer(req);
+    await setServerSetting(server, 'announcement', announcementObj);
+    if (announcementObj) await push.sendAnnouncement(announcementObj, { server }).catch(() => {});
     if (req.headers.accept && req.headers.accept.includes('application/json') && !req.headers['x-inertia']) {
         return res.json({ ok: true, announcement: announcementObj });
     }
@@ -3354,7 +3368,7 @@ app.post('/announcement', requireAdmin, async (req, res) => {
 });
 
 app.post('/announcement/clear', requireAdmin, async (req, res) => {
-    await db.updateSettings({ announcement: null });
+    await setServerSetting(currentServer(req), 'announcement', null);
     if (req.headers.accept && req.headers.accept.includes('application/json') && !req.headers['x-inertia']) {
         return res.json({ ok: true });
     }
@@ -3362,11 +3376,12 @@ app.post('/announcement/clear', requireAdmin, async (req, res) => {
 });
 
 app.post('/announcement/resend', requireAdmin, async (req, res) => {
-    const settings = db.getSettings();
-    if (settings.announcement) {
-        settings.announcement.resent_at = new Date().toISOString();
-        await db.updateSettings({ announcement: settings.announcement });
-        await push.sendAnnouncement(settings.announcement).catch(() => {});
+    const server = currentServer(req);
+    const current = serverSettingOf(server, 'announcement');
+    if (current) {
+        const resent = { ...current, resent_at: new Date().toISOString() };
+        await setServerSetting(server, 'announcement', resent);
+        await push.sendAnnouncement(resent, { server }).catch(() => {});
     }
     if (req.headers.accept && req.headers.accept.includes('application/json') && !req.headers['x-inertia']) {
         return res.json({ ok: true });

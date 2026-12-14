@@ -126,7 +126,17 @@ function invasionSettingsUpdate(settings, serverId, fields) {
     return { servers: { ...all, [serverId]: { ...all[serverId], ...fields } } };
 }
 
+// Shared settings that each server keeps for itself (owner 2026-12-14: "แยกทั้งหมด"):
+// announcement, Admin-set sounds and the saved maintenance end time. Main keeps them where
+// they always were; another server keeps them in its own settings.servers entry.
+function serverSetting(settings, serverId, key) {
+    if (!serverId || serverId === MAIN) return settings ? settings[key] : undefined;
+    const raw = rawServers(settings)[serverId];
+    return raw ? raw[key] : undefined;
+}
+
 module.exports = {
     MAIN, HEADER, COOKIE, MAX_SERVERS, ID_RE, COLOR_RE,
-    rawServers, list, get, serverOf, inServer, resolve, nextId, cleanName, cleanColor, invasionSettingsUpdate
+    rawServers, list, get, serverOf, inServer, resolve, nextId, cleanName, cleanColor, invasionSettingsUpdate,
+    serverSettingsUpdate: invasionSettingsUpdate, serverSetting
 };

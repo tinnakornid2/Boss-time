@@ -311,10 +311,12 @@ function clip(text, max) {
 
 // The announcement text is the title so it reads straight off the lock screen; the body
 // says what it is. Text too long for the title continues in the body.
-function buildAnnouncementMessage(announcement, lang = 'en') {
+function buildAnnouncementMessage(announcement, lang = 'en', server = null) {
     const th = lang === 'th';
     const urgent = Boolean(announcement.urgent);
-    const text = String(announcement.message || '').replace(/\s+/g, ' ').trim();
+    // Another server's announcement starts with its name, like its boss alerts.
+    const prefix = server && !server.main ? `${server.name}: ` : '';
+    const text = prefix + String(announcement.message || '').replace(/\s+/g, ' ').trim();
     const kindLabel = urgent ? (th ? 'ด่วน' : 'Urgent') : (th ? 'ประกาศ' : 'Announcement');
     const fits = text.length <= ANNOUNCEMENT_TITLE_MAX;
     return {
@@ -544,7 +546,7 @@ async function sendAdminAlert(boss, { hideInvasion = false, invasionLabel = '', 
 }
 
 // Admin announcement: sent immediately when posted or resent, bounded like the admin alert.
-async function sendAnnouncement(announcement, { nowMs = Date.now() } = {}) {
+async function sendAnnouncement(announcement, { server = null, nowMs = Date.now() } = {}) {
     if (!isConfigured() || !announcement || !String(announcement.message || '').trim()) return { sent: 0 };
     const work = (async () => {
         await ensureLoaded();
@@ -553,7 +555,9 @@ async function sendAnnouncement(announcement, { nowMs = Date.now() } = {}) {
             if (!isRecordAuthorized(record)) continue;
             const prefs = normalizePrefs(record.prefs);
             if (prefs.announcements === false || inQuietHours(prefs, nowMs)) continue;
-            jobs.push(sendToRecord(id, record, buildAnnouncementMessage(announcement, prefs.lang)));
+            // Each server announces to the devices that follow it (main: every device by default).
+            if (server && !followsServer(prefs, server.id)) continue;
+            jobs.push(sendToRecord(id, record, buildAnnouncementMessage(announcement, prefs.lang, server)));
         }
         const results = await Promise.allSettled(jobs);
         return { sent: results.filter(r => r.status === 'fulfilled' && r.value === true).length };

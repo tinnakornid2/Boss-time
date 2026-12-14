@@ -179,3 +179,45 @@ test('the dashboard loads the server switcher before the dashboard bundle and li
     const alerts = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'realtime-alerts.js'), 'utf8');
     assert.match(alerts, /if \(isOtherServer\(event\.boss\) \|\| isOtherServer\(event\.event\)\)/);
 });
+
+// ---------- every shared setting is per server (owner 2026-12-14: "แยกทั้งหมด") ----------
+
+test('announcement, Admin sounds and the maintenance end time are kept per server', async () => {
+    await withServer(async (base) => {
+        const { id } = await (await send(base, 'POST', '/servers', 'admin', { name: 'Eloni 3' })).json();
+        const h = { 'x-tracker-server': id };
+        const mainBefore = await poll(base);
+
+        assert.equal((await send(base, 'POST', '/announcement', 'admin', { message: 'Siege tonight on 3', urgent: true }, h)).status, 200);
+        assert.equal((await send(base, 'PUT', '/settings/shared-sounds', 'admin', { announcement: 'bell' }, h)).status, 200);
+        assert.equal((await send(base, 'POST', '/bosses/save-reset-boss-config', 'admin', { configs: {}, maintenance_end_time: '09:30' }, h)).status < 400, true);
+
+        const other = await poll(base, id);
+        assert.equal(other.announcement.message, 'Siege tonight on 3');
+        assert.equal(other.sharedSounds.announcement, 'bell');
+        assert.equal(other.savedMaintenanceEndTime, '09:30');
+
+        const main = await poll(base);
+        assert.deepEqual(main.announcement, mainBefore.announcement, 'main announcement unchanged');
+        assert.deepEqual(main.sharedSounds, mainBefore.sharedSounds, 'main sounds unchanged');
+        assert.equal(main.savedMaintenanceEndTime, mainBefore.savedMaintenanceEndTime, 'main maintenance time unchanged');
+
+        await send(base, 'POST', '/announcement/clear', 'admin', {}, h);
+        assert.equal((await poll(base, id)).announcement, null);
+        await send(base, 'DELETE', `/servers/${id}`, 'admin');
+    });
+});
+
+test('a reset time saved by name on the main server never applies to a same-named boss elsewhere', () => {
+    const { getResetConfig } = require('../server/reset-time-configs');
+    const configs = { Valefar: { hours: 1, minutes: 0 } };
+    assert.ok(getResetConfig(configs, { id: 1, name: 'Valefar' }));
+    assert.equal(getResetConfig(configs, { id: 2, name: 'Valefar', server_id: 's2' }), null);
+});
+
+test('push: an announcement goes only to devices following its server, with the server name', () => {
+    const server = { id: 's2', name: 'Eloni 2', main: false };
+    const msg = push.buildAnnouncementMessage({ message: 'Boss rush' }, 'en', server);
+    assert.match(msg.title, /Eloni 2: Boss rush/);
+    assert.match(push.buildAnnouncementMessage({ message: 'Boss rush' }, 'en').title, /^📢 Boss rush$/);
+});

@@ -376,8 +376,9 @@ test('admin announcements are pushed immediately, short, and respect the device 
 
 test('announcement routes push after saving, and clearing does not push', () => {
     const server = fs.readFileSync(path.join(__dirname, '../server/server.js'), 'utf8');
-    assert.match(server, /await db\.updateSettings\(\{ announcement: announcementObj \}\);\s*if \(announcementObj\) await push\.sendAnnouncement\(announcementObj\)/);
-    assert.match(server, /await db\.updateSettings\(\{ announcement: settings\.announcement \}\);\s*await push\.sendAnnouncement\(settings\.announcement\)/);
+    // Each game server keeps its own announcement (owner 2026-12-14); it is saved, then pushed.
+    assert.match(server, /await setServerSetting\(server, 'announcement', announcementObj\);\s*if \(announcementObj\) await push\.sendAnnouncement\(announcementObj, \{ server \}\)/);
+    assert.match(server, /await setServerSetting\(server, 'announcement', resent\);\s*await push\.sendAnnouncement\(resent, \{ server \}\)/);
     const clear = server.slice(server.indexOf("app.post('/announcement/clear'"), server.indexOf("app.post('/announcement/resend'"));
     assert.doesNotMatch(clear, /sendAnnouncement/);
 });
