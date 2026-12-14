@@ -41,6 +41,12 @@ router.get('/passwords', requireAdmin, (req, res) => {
 router.post('/passwords', requireAdmin, async (req, res) => {
     const { adminPassword, memberPassword } = req.body;
     const updates = {};
+    // A blank field keeps that password; a given one must be at least 8 characters.
+    for (const pass of [adminPassword, memberPassword]) {
+        if (typeof pass === 'string' && pass.trim() && pass.trim().length < 8) {
+            return res.status(400).json({ success: false, message: 'รหัสผ่านต้องมีความยาวอย่างน้อย 8 ตัวอักษร' });
+        }
+    }
 
     if (adminPassword && typeof adminPassword === 'string' && adminPassword.trim().length >= 8) {
         const clean = adminPassword.trim();

@@ -586,6 +586,14 @@ function renderHtml(pageData, title = '#Kain7') {
             color: #fff;
             background: rgba(255, 255, 255, 0.08);
         }
+        .pwd-save-row {
+            display: flex;
+            justify-content: flex-end;
+            margin-top: 8px;
+        }
+        .pwd-btn-save.pwd-btn-save-member {
+            background: linear-gradient(135deg, #38bdf8, #0284c7);
+        }
         .pwd-btn-save {
             display: inline-flex;
             align-items: center;
@@ -714,6 +722,11 @@ function renderHtml(pageData, title = '#Kain7') {
                         <button type="button" class="pwd-toggle-eye" onclick="togglePwdVisibility('modal-input-admin-pwd', this)" title="Show/Hide">👁️</button>
                     </div>
                     <p class="pwd-subhint" data-i18n="admin_pwd_hint">For Admin mode: record boss kill times, add/delete bosses, manage events</p>
+                    <div class="pwd-save-row">
+                        <button type="button" id="btn-save-admin-pwd" class="pwd-btn-save" onclick="submitAdminPasswords('admin')">
+                            <span data-i18n="save_admin_pwd_btn">💾 Save Admin password</span>
+                        </button>
+                    </div>
                 </div>
 
                 <div class="pwd-group" style="margin-top: 14px;">
@@ -726,6 +739,11 @@ function renderHtml(pageData, title = '#Kain7') {
                         <button type="button" class="pwd-toggle-eye" onclick="togglePwdVisibility('modal-input-member-pwd', this)" title="Show/Hide">👁️</button>
                     </div>
                     <p class="pwd-subhint" data-i18n="member_pwd_hint">For clan members: view boss timetable, countdown timers, and audio alerts</p>
+                    <div class="pwd-save-row">
+                        <button type="button" id="btn-save-member-pwd" class="pwd-btn-save pwd-btn-save-member" onclick="submitAdminPasswords('member')">
+                            <span data-i18n="save_member_pwd_btn">💾 Save Member password</span>
+                        </button>
+                    </div>
                 </div>
 
                 <div class="pwd-cloud-notice">
@@ -735,9 +753,6 @@ function renderHtml(pageData, title = '#Kain7') {
 
                 <div class="pwd-footer">
                     <button type="button" class="pwd-btn-cancel" onclick="closeAdminPwdModal()" data-i18n="cancel_btn">Cancel</button>
-                    <button type="button" id="btn-modal-save-pwd" class="pwd-btn-save" onclick="submitAdminPasswords()">
-                        <span data-i18n="save_pwd_btn">💾 Save Passwords</span>
-                    </button>
                 </div>
             </div>
 
@@ -1143,17 +1158,24 @@ function renderHtml(pageData, title = '#Kain7') {
             });
         }
 
-        function submitAdminPasswords() {
-            const adminVal = document.getElementById('modal-input-admin-pwd').value.trim();
-            const memberVal = document.getElementById('modal-input-member-pwd').value.trim();
+        // Each password has its own Save button (owner 2026-12-15: "แยกปุ่มบันทึกไห้ชัด"):
+        // saving one never sends, changes or logs out the other.
+        function submitAdminPasswords(kind) {
+            kind = kind === 'admin' ? 'admin' : 'member';
+            const input = document.getElementById(kind === 'admin' ? 'modal-input-admin-pwd' : 'modal-input-member-pwd');
+            const value = input.value.trim();
             const alertBox = document.getElementById('pwd-alert-box');
-            const saveBtn = document.getElementById('btn-modal-save-pwd');
+            const saveBtn = document.getElementById(kind === 'admin' ? 'btn-save-admin-pwd' : 'btn-save-member-pwd');
+            const saveLabel = kind === 'admin'
+                ? (isTh() ? '💾 บันทึกรหัส Admin' : '💾 Save Admin password')
+                : (isTh() ? '💾 บันทึกรหัส Member' : '💾 Save Member password');
 
-            if (adminVal.length < 8 || memberVal.length < 8) {
+            if (value.length < 8) {
                 alertBox.className = 'pwd-alert error';
-                alertBox.textContent = isTh() ? '❌ รหัสผ่านทั้งสองต้องมีความยาวอย่างน้อย 8 ตัวอักษร' : '❌ Both passwords must be at least 8 characters long';
+                alertBox.textContent = isTh() ? '❌ รหัสผ่านต้องมีความยาวอย่างน้อย 8 ตัวอักษร' : '❌ Password must be at least 8 characters long';
                 return;
             }
+            const passwordBody = kind === 'admin' ? { adminPassword: value } : { memberPassword: value };
 
             saveBtn.disabled = true;
             saveBtn.innerHTML = '<span>⏳ ' + (isTh() ? 'กำลังบันทึก...' : 'Saving...') + '</span>';
@@ -1161,13 +1183,16 @@ function renderHtml(pageData, title = '#Kain7') {
             fetch('/api/settings/passwords', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ adminPassword: adminVal, memberPassword: memberVal })
+                body: JSON.stringify(passwordBody)
             })
             .then(r => r.json())
             .then(data => {
                 if (data.success) {
                     alertBox.className = 'pwd-alert success';
-                    alertBox.textContent = '✅ ' + (isTh() ? (data.message || 'บันทึกรหัสผ่านใหม่เรียบร้อยแล้ว!') : 'New passwords saved successfully!');
+                    alertBox.textContent = '✅ ' + (kind === 'admin'
+                        ? (isTh() ? 'บันทึกรหัส Admin ใหม่แล้ว' : 'New Admin password saved')
+                        : (isTh() ? 'บันทึกรหัส Member ใหม่แล้ว' : 'New Member password saved'));
+                    input.value = '';
                     setTimeout(() => { closeAdminPwdModal(); }, 1200);
                 } else {
                     alertBox.className = 'pwd-alert error';
@@ -1180,7 +1205,7 @@ function renderHtml(pageData, title = '#Kain7') {
             })
             .finally(() => {
                 saveBtn.disabled = false;
-                saveBtn.innerHTML = '<span>💾 ' + (isTh() ? 'บันทึกรหัสผ่าน' : 'Save Passwords') + '</span>';
+                saveBtn.innerHTML = '<span>' + saveLabel + '</span>';
             });
         }
 

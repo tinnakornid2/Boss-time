@@ -404,3 +404,28 @@ test('push: Member and guest devices follow only their own server; Admin follows
     assert.deepEqual(titles(['main', 's7']), ['⏳ Valefar, Seven Valefar in 5 min'], 'one message, each server named');
     assert.deepEqual(titles(['s7']), ['⏳ Seven Valefar in 5 min']);
 });
+
+test('System Passwords: Admin and Member each have their own Save button', async () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'server', 'server.js'), 'utf8');
+    assert.match(src, /submitAdminPasswords\('admin'\)/);
+    assert.match(src, /submitAdminPasswords\('member'\)/);
+    assert.match(src, /kind === 'admin' \? \{ adminPassword: value \} : \{ memberPassword: value \}/);
+
+    await withServer(async (base) => {
+        const post = (cookieValue, body) => fetch(`${base}/api/settings/passwords`, { method: 'POST', headers: { Cookie: cookieValue, 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body) });
+        const login = async (pw) => {
+            const r = await fetch(`${base}/login`, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: pw }) });
+            const c = (r.headers.get('set-cookie') || '').match(/boss_session=[^;]+/);
+            return c ? c[0] : null;
+        };
+        await post(cookie('admin'), { adminPassword: 'keep-admin-pass-1', memberPassword: 'old-member-pass-1' });
+        const admin = await login('keep-admin-pass-1');
+        const memberOld = await login('old-member-pass-1');
+        assert.equal((await post(admin, { memberPassword: 'short' })).status, 400, 'a short password is refused, not skipped');
+        assert.equal((await post(admin, { memberPassword: 'new-member-pass-2' })).status, 200);
+        assert.ok(await login('keep-admin-pass-1'), 'Admin password unchanged');
+        assert.equal(await login('old-member-pass-1'), null);
+        assert.ok(await login('new-member-pass-2'));
+        assert.equal((await fetch(`${base}/poll`, { headers: { Cookie: memberOld } })).status, 401, 'old Member sessions end');
+    });
+});
