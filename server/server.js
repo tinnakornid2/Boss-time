@@ -370,6 +370,11 @@ function renderHtml(pageData, title = '#Kain7') {
     const isDashboard = Boolean(pageData && pageData.component === 'dashboard');
     const userRole = (pageData && pageData.props && pageData.props.auth && pageData.props.auth.user && pageData.props.auth.user.role) || 'guest';
     const isAdmin = userRole === 'admin';
+    // Game servers: the Member password box belongs to the server being viewed (owner 2026-12-15).
+    const viewedServerId = (pageData && pageData.props && pageData.props.currentServer) || 'main';
+    const viewedServer = ((pageData && pageData.props && pageData.props.servers) || []).find(s => s.id === viewedServerId) || null;
+    const viewedServerName = escapeHtml((viewedServer && viewedServer.name) || '');
+    const viewedIsMain = viewedServerId === 'main';
 
     const adminPasswordSnippet = isAdmin ? `
     <style>
@@ -586,6 +591,8 @@ function renderHtml(pageData, title = '#Kain7') {
             color: #fff;
             background: rgba(255, 255, 255, 0.08);
         }
+        .pwd-server-name { color: #e0f2fe; }
+        .pwd-server-note { color: #7dd3fc !important; }
         .pwd-save-row {
             display: flex;
             justify-content: flex-end;
@@ -731,7 +738,7 @@ function renderHtml(pageData, title = '#Kain7') {
 
                 <div class="pwd-group" style="margin-top: 14px;">
                     <div class="pwd-label-row">
-                        <span class="pwd-label" style="color: #38bdf8;" data-i18n="member_pwd_label">👥 Member Password</span>
+                        <span class="pwd-label" style="color: #38bdf8;"><span data-i18n="member_pwd_label">👥 Member Password</span>${viewedServerName ? ` · <span class="pwd-server-name">${viewedServerName}</span>` : ''}</span>
                         <span class="pwd-badge" data-i18n="member_badge">View Access</span>
                     </div>
                     <div class="pwd-input-wrap">
@@ -739,6 +746,7 @@ function renderHtml(pageData, title = '#Kain7') {
                         <button type="button" class="pwd-toggle-eye" onclick="togglePwdVisibility('modal-input-member-pwd', this)" title="Show/Hide">👁️</button>
                     </div>
                     <p class="pwd-subhint" data-i18n="member_pwd_hint">For clan members: view boss timetable, countdown timers, and audio alerts</p>
+                    <p class="pwd-subhint pwd-server-note" data-i18n="${viewedIsMain ? 'member_pwd_main_note' : 'member_pwd_server_note'}">${viewedIsMain ? 'This is the main server\'s Member password. Each other server sets its own on its own page.' : 'This password opens only this server. The main server and other servers keep their own.'}</p>
                     <div class="pwd-save-row">
                         <button type="button" id="btn-save-member-pwd" class="pwd-btn-save pwd-btn-save-member" onclick="submitAdminPasswords('member')">
                             <span data-i18n="save_member_pwd_btn">💾 Save Member password</span>

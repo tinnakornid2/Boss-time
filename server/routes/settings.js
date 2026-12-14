@@ -41,6 +41,13 @@ router.get('/passwords', requireAdmin, (req, res) => {
 router.post('/passwords', requireAdmin, async (req, res) => {
     const { adminPassword, memberPassword } = req.body;
     const updates = {};
+    // Game servers (owner 2026-12-15): on another server's page the Member box is that server's
+    // Member password. The Admin password is one for every server.
+    const viewedServer = ownServer(req);
+    if (viewedServer && typeof memberPassword === 'string' && memberPassword.trim()) {
+        if (adminPassword) return res.status(400).json({ success: false, message: 'บันทึกรหัส Admin และรหัส Member ของเซิร์ฟทีละรหัส' });
+        return saveServerMemberPassword(req, res, viewedServer, memberPassword.trim());
+    }
     // A blank field keeps that password; a given one must be at least 8 characters.
     for (const pass of [adminPassword, memberPassword]) {
         if (typeof pass === 'string' && pass.trim() && pass.trim().length < 8) {
@@ -92,6 +99,20 @@ router.post('/passwords', requireAdmin, async (req, res) => {
         message: 'บันทึกรหัสผ่านใหม่เรียบร้อยแล้ว'
     });
 });
+
+async function saveServerMemberPassword(req, res, serverId, pass) {
+    if (pass.length < 8) return res.status(400).json({ success: false, message: 'รหัสผ่านต้องมีความยาวอย่างน้อย 8 ตัวอักษร' });
+    const settings = db.getSettings() || {};
+    const all = { ...(settings.servers && typeof settings.servers === 'object' ? settings.servers : {}) };
+    if (!all[serverId]) return res.status(404).json({ success: false, message: 'Server not found' });
+    const inUse = req.app?.get('passwordInUse');
+    if (typeof inUse === 'function' && inUse(pass, settings, { server: serverId, role: 'member' })) {
+        return res.status(400).json({ success: false, message: 'รหัสผ่านนี้ถูกใช้กับการเข้าสู่ระบบอื่นแล้ว' });
+    }
+    all[serverId] = { ...all[serverId], memberPasswordHash: hashPassword(pass) };
+    await db.updateSettings({ servers: all });
+    return res.json({ success: true, server: serverId, message: 'บันทึกรหัส Member ของเซิร์ฟนี้แล้ว' });
+}
 
 // GUEST PASSWORDS (Admin only): the list and new passes are for the server being viewed.
 const guestsOf = (req) => db.getTemporaryPasswords().filter(t => (t.server_id || null) === ownServer(req));

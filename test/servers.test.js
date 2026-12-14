@@ -429,3 +429,22 @@ test('System Passwords: Admin and Member each have their own Save button', async
         assert.equal((await fetch(`${base}/poll`, { headers: { Cookie: memberOld } })).status, 401, 'old Member sessions end');
     });
 });
+
+test('System Passwords on a server page saves that server\'s Member password, never main\'s', async () => {
+    await withServer(async (base) => {
+        const { id } = await (await send(base, 'POST', '/servers', 'admin', { name: 'Page Pass' })).json();
+        const mainHash = db.getSettings().memberPasswordHash;
+        const res = await send(base, 'POST', '/api/settings/passwords', 'admin', { memberPassword: 'page-pass-member-1' }, { 'x-tracker-server': id });
+        assert.equal(res.status, 200);
+        assert.equal(db.getSettings().memberPasswordHash, mainHash, 'main Member password unchanged');
+        assert.ok(db.getSettings().servers[id].memberPasswordHash, 'server Member password set');
+        const login = await fetch(`${base}/login`, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'page-pass-member-1' }) });
+        const sessionCookie = login.headers.get('set-cookie').match(/boss_session=[^;]+/)[0];
+        const data = await (await fetch(`${base}/poll`, { headers: { Cookie: sessionCookie } })).json();
+        assert.equal(data.currentServer, id, 'logs in to that server');
+        // The page shows which server the box is for.
+        const page = await fetch(`${base}/?server=${id}`, { headers: { Cookie: cookie('admin') } });
+        assert.match(await page.text(), /pwd-server-name">Page Pass</);
+        await send(base, 'DELETE', `/servers/${id}`, 'admin');
+    });
+});
