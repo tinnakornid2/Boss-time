@@ -210,7 +210,7 @@ test('the dashboard loads the server switcher before the dashboard bundle and li
 
 // ---------- every shared setting is per server (owner 2026-12-14: "แยกทั้งหมด") ----------
 
-test('announcement, Admin sounds and the maintenance end time are kept per server', async () => {
+test('announcement and Admin sounds are per server; the Admin-tab maintenance time is shared', async () => {
     await withServer(async (base) => {
         const { id } = await (await send(base, 'POST', '/servers', 'admin', { name: 'Eloni 3' })).json();
         const h = { 'x-tracker-server': id };
@@ -224,11 +224,11 @@ test('announcement, Admin sounds and the maintenance end time are kept per serve
         assert.equal(other.announcement.message, 'Siege tonight on 3');
         assert.equal(other.sharedSounds.announcement, 'bell');
         assert.equal(other.savedMaintenanceEndTime, '09:30');
+        assert.equal((await poll(base)).savedMaintenanceEndTime, '09:30', 'Admin tab: same on every server');
 
         const main = await poll(base);
         assert.deepEqual(main.announcement, mainBefore.announcement, 'main announcement unchanged');
         assert.deepEqual(main.sharedSounds, mainBefore.sharedSounds, 'main sounds unchanged');
-        assert.equal(main.savedMaintenanceEndTime, mainBefore.savedMaintenanceEndTime, 'main maintenance time unchanged');
 
         await send(base, 'POST', '/announcement/clear', 'admin', {}, h);
         assert.equal((await poll(base, id)).announcement, null);
@@ -264,4 +264,65 @@ test('a new server copies rift bosses with their schedule but not the Spawned ma
         await send(base, 'DELETE', `/servers/${id}`, 'admin');
         await db.deleteBoss(rift.id);
     });
+});
+
+test('Admin-tab maintenance applies to every server, each copy with its main boss delay', async () => {
+    await withServer(async (base) => {
+        const { id } = await (await send(base, 'POST', '/servers', 'admin', { name: 'Maint' })).json();
+        const mainBoss = db.getBosses().find(b => !b.server_id && !b.is_invasion && b.kind !== 'rift');
+        const copy = db.getBosses().find(b => b.server_id === id && b.shared_id === mainBoss.id);
+        const mainInv = db.getBosses().find(b => !b.server_id && b.is_invasion);
+        const invCopy = mainInv && db.getBosses().find(b => b.server_id === id && b.copied_from === mainInv.id);
+        assert.ok(copy);
+        if (mainInv) assert.ok(invCopy, 'invasion copies remember their main boss');
+
+        // Admin saves a delay on the Maint page; it is stored for the main boss and shown on both pages.
+        await send(base, 'POST', '/bosses/save-reset-boss-config', 'admin', { configs: [{ boss_id: copy.id, delay_hours: 2, delay_minutes: 15 }] }, { 'x-tracker-server': id });
+        assert.deepEqual(db.getResetConfigs()[`boss_${mainBoss.id}`], { hours: 2, minutes: 15 });
+        assert.deepEqual((await poll(base, id)).resetTimeConfigs[`boss_${copy.id}`], { hours: 2, minutes: 15 });
+        assert.deepEqual((await poll(base)).resetTimeConfigs[`boss_${mainBoss.id}`], { hours: 2, minutes: 15 });
+
+        // Applying from the main page resets both servers.
+        await send(base, 'POST', '/bosses/apply-reset-boss-time', 'admin', { maintenance_end_time: '10:00' });
+        const a = db.getBoss(mainBoss.id);
+        const b = db.getBoss(copy.id);
+        assert.ok(a.next_spawn && a.post_maintenance);
+        assert.equal(b.next_spawn, a.next_spawn, 'same delay, same spawn on every server');
+        assert.equal(b.post_maintenance, true);
+        await send(base, 'POST', '/bosses/cancel-maintenance-mode', 'admin', {}, { 'x-tracker-server': id });
+        assert.equal(db.getBoss(mainBoss.id).post_maintenance, false, 'cancel from any page applies everywhere');
+        await send(base, 'DELETE', `/servers/${id}`, 'admin');
+    });
+});
+
+test('the browser keeps Display, Audio and Invasion settings per server; Admin-tab ones are shared', () => {
+    const vm = require('node:vm');
+    const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'server-switcher.js'), 'utf8');
+    function makeStorage() {
+        function Storage() { this.m = new Map(); }
+        Storage.prototype.getItem = function (k) { return this.m.has(k) ? this.m.get(k) : null; };
+        Storage.prototype.setItem = function (k, v) { this.m.set(k, String(v)); };
+        Storage.prototype.removeItem = function (k) { this.m.delete(k); };
+        return Storage;
+    }
+    const Storage = makeStorage();
+    const localStorage = new Storage();
+    localStorage.setItem('dashboard.alertVolume', '0.8');
+    localStorage.setItem('dashboard.adminHoverActions', 'true');
+    localStorage.setItem('dashboard.hideInvasionBosses', 'true');
+    const window = { addEventListener() {}, localStorage, location: { search: '?server=s2', protocol: 'https:', href: 'https://x/?server=s2', origin: 'https://x' } };
+    window.window = window;
+    const document = { cookie: '', readyState: 'loading', addEventListener() {}, documentElement: { classList: { toggle() {} } } };
+    vm.runInNewContext(src, { window, document, Storage, localStorage, location: window.location, URLSearchParams, URL, Headers: class {}, JSON, Object, Set, Map, String, Array, Promise, Math });
+
+    assert.equal(window.__trackerServer, 's2');
+    assert.equal(localStorage.getItem('dashboard.alertVolume'), '0.8', 'starts from the main server value');
+    localStorage.setItem('dashboard.alertVolume', '0.2');
+    assert.equal(localStorage.m.get('dashboard.alertVolume'), '0.8', 'main value untouched');
+    assert.equal(localStorage.getItem('dashboard.alertVolume'), '0.2');
+    assert.equal(localStorage.getItem('dashboard.hideInvasionBosses'), null, "never borrows main's invasion visibility");
+    localStorage.setItem('dashboard.adminHoverActions', 'false');
+    assert.equal(localStorage.m.get('dashboard.adminHoverActions'), 'false', 'Admin-tab settings are shared');
+    localStorage.removeItem('dashboard.alertVolume');
+    assert.equal(localStorage.getItem('dashboard.alertVolume'), null, 'a reset means default on this server');
 });

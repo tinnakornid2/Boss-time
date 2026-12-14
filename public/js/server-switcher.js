@@ -48,6 +48,56 @@
     // localStorage (cookie cleared) is copied back so the first page load is already right.
     if (readCookie(COOKIE) !== window.__trackerServer) saveChoice(window.__trackerServer);
 
+    // ---------- Per-server device settings (owner 2026-12-14) ----------
+    // "การตั้งค่าส่วนแอทมินเหมือนกันทุกเซิฟ แต่ตั้งค่าอื่นแยกกัน": the Display, Audio and Invasion
+    // tabs are kept per server on each device; the Admin tab (row actions, table UX) is one for
+    // all servers. The main server keeps the old keys, so nothing changes for it; another server
+    // reads and writes "<key>@<server>". A server's first read starts from the main server's
+    // value, except for values that belong to the server's own data.
+    const PER_SERVER_KEYS = new Set([
+        // Display
+        'showSpawnTime', 'showLocation', 'showChance', 'swapCountdown', 'spawnWindow', 'separateEventsTable',
+        'wrapperOpacity', 'webMaxWidthRem', 'fontSize', 'appFont', 'bandedRowColor',
+        // Audio
+        'alertVolume', 'alertBeforeMinutes', 'alertSound', 'justSpawnedSound', 'preSpawnSound', 'mutedBossIds', 'hideMuted',
+        // Invasion
+        'invasionLabelPosition', 'invasionLabelSeparate', 'invasionUserEmoji', 'splitInvasion',
+        'invasionColor', 'hideInvasionBosses', 'invasionLabel'
+    ].map(key => 'dashboard.' + key));
+    // Copies of the server's own shared data or its own boss IDs: never borrowed from main.
+    const NO_MAIN_FALLBACK = new Set(['invasionColor', 'hideInvasionBosses', 'invasionLabel', 'mutedBossIds'].map(key => 'dashboard.' + key));
+
+    function scopeStorage(serverId) {
+        if (serverId === 'main' || typeof Storage === 'undefined') return;
+        const proto = Storage.prototype;
+        const nativeGet = proto.getItem;
+        const nativeSet = proto.setItem;
+        const nativeRemove = proto.removeItem;
+        const scoped = (key) => `${key}@${serverId}`;
+        const cleared = (key) => `${key}@${serverId}#cleared`;
+        const applies = (storage, key) => {
+            try { return storage === window.localStorage && PER_SERVER_KEYS.has(String(key)); } catch (_) { return false; }
+        };
+        proto.getItem = function (key) {
+            if (!applies(this, key)) return nativeGet.call(this, key);
+            const own = nativeGet.call(this, scoped(key));
+            // A reset (removeItem) on this server means "default here", not "use main's value".
+            if (own !== null || NO_MAIN_FALLBACK.has(String(key)) || nativeGet.call(this, cleared(key)) === '1') return own;
+            return nativeGet.call(this, key);
+        };
+        proto.setItem = function (key, value) {
+            if (!applies(this, key)) return nativeSet.call(this, key, value);
+            nativeRemove.call(this, cleared(key));
+            return nativeSet.call(this, scoped(key), value);
+        };
+        proto.removeItem = function (key) {
+            if (!applies(this, key)) return nativeRemove.call(this, key);
+            nativeSet.call(this, cleared(key), '1');
+            return nativeRemove.call(this, scoped(key));
+        };
+    }
+    scopeStorage(window.__trackerServer);
+
     // ---------- Scope every request from this page ----------
     function sameOrigin(url) {
         try { return new URL(url, location.href).origin === location.origin; } catch (_) { return false; }

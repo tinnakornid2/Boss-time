@@ -12,7 +12,8 @@ const db = require('./db');
 const push = require('./push');
 const bossReport = require('../public/js/boss-report.js'); // same report logic as the browser panel
 const RiftSchedule = require('../public/js/rift-schedule.js'); // rift dungeon timeline, shared with the browser
-const Servers = require('./servers'); // game servers: every page and write is scoped to one
+const Servers = require('./servers');
+const ResetConfigs = require('./reset-time-configs'); // game servers: every page and write is scoped to one
 
 const app = express();
 const pkg = require('../package.json');
@@ -1537,6 +1538,8 @@ function renderHtml(pageData, title = '#Kain7') {
     <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
+        <!-- First script: it scopes requests and per-server device settings before anything reads them. -->
+        <script src="/js/server-switcher.js?v=${APP_VERSION}"></script>
         <script>
             // Blank-dashboard guard: if React has not rendered into #app after 8 seconds
             // (script error or a chunk that failed to load), show the captured errors and a
@@ -1688,7 +1691,6 @@ function renderHtml(pageData, title = '#Kain7') {
         <link rel="modulepreload" as="script" href="/build/assets/app-CTdHufbH.js" />
         <link rel="stylesheet" href="/build/assets/app-DIKwFrKw.css?v=${APP_VERSION}" />
         <script src="/js/alert-audio-queue.js?v=${APP_VERSION}"></script>
-        <script src="/js/server-switcher.js?v=${APP_VERSION}"></script>
         <script src="/js/poll-saver.js?v=${APP_VERSION}"></script>
         <script src="/js/rift-schedule.js?v=${APP_VERSION}"></script>
         <script src="/js/realtime-alerts.js?v=${APP_VERSION}" data-role="${userRole === 'admin' ? 'admin' : userRole === 'member' ? 'member' : 'guest'}"></script>
@@ -2037,13 +2039,14 @@ function serverScopedData(req) {
 }
 
 // Per-server copies of the shared settings (announcement, Admin sounds, maintenance end time).
+// The maintenance end time belongs to the Admin tab, which is the same on every server.
 function serverSettingOf(server, key) {
-    if (server.main && key === 'savedMaintenanceEndTime') return db.getSavedMaintenanceEndTime() || null;
+    if (key === 'savedMaintenanceEndTime') return db.getSavedMaintenanceEndTime() || null;
     return Servers.serverSetting(db.getSettings(), server.id, key) || null;
 }
 
 async function setServerSetting(server, key, value) {
-    if (server.main && key === 'savedMaintenanceEndTime') return db.setSavedMaintenanceEndTime(value);
+    if (key === 'savedMaintenanceEndTime') return db.setSavedMaintenanceEndTime(value);
     const update = Servers.serverSettingsUpdate(db.getSettings(), server.id, { [key]: value });
     if (update) await db.updateSettings(update);
 }
@@ -2128,7 +2131,7 @@ function getDashboardProps(req) {
         sharedSounds: serverSettingOf(scoped.server, 'sharedSounds'),
         riftHookEnabled: settings.riftHookEnabled === true,
         appDownloadUrl: settings.appDownloadUrl || null,
-        resetTimeConfigs: db.getResetConfigs(),
+        resetTimeConfigs: ResetConfigs.configsForBosses(db.getResetConfigs(), scoped.bosses),
         savedMaintenanceEndTime: serverSettingOf(scoped.server, 'savedMaintenanceEndTime'),
         serverTime: Date.now(),
         dataRevision: db.getDataRevision()
@@ -2606,7 +2609,7 @@ app.get('/poll', async (req, res) => {
         hideInvasionBosses: scoped.hideInvasionBosses,
         invasionLabel: scoped.invasionLabel,
         invasionColor: scoped.invasionColor,
-        resetTimeConfigs: db.getResetConfigs(),
+        resetTimeConfigs: ResetConfigs.configsForBosses(db.getResetConfigs(), scoped.bosses),
         savedMaintenanceEndTime: serverSettingOf(scoped.server, 'savedMaintenanceEndTime'),
         forceReloadAt: forceReloadAt,
         liveEvent: db.getLiveEvent(),
@@ -3205,13 +3208,13 @@ app.post('/bosses/apply-reset-boss-time', requireAdmin, async (req, res) => {
         if (!parsedTime) return res.status(400).json({ error: 'Invalid maintenance end time' });
         const { date: baseDate, timeLabel: savedTimeStr } = parsedTime;
 
+        // The Admin tab is the same on every server (owner 2026-12-14): maintenance is game-wide,
+        // so the reset applies to every server's bosses, each copy with its main boss's delay.
         const savedConfigs = db.getResetConfigs();
-        const configsMap = configs == null ? savedConfigs : normalizeResetConfigs(configs);
-        const server = currentServer(req);
+        const configsMap = configs == null ? savedConfigs : ResetConfigs.toAnchorConfigs(normalizeResetConfigs(configs), db.getBoss);
 
         await db.batchUpdateBosses(boss => {
             if (RiftSchedule.isRift(boss)) return null; // rifts keep their own schedule
-            if (!Servers.inServer(boss, server.id)) return null; // other servers are never touched
             const conf = getResetConfig(configsMap, boss) || getResetConfig(savedConfigs, boss);
             if (conf) {
                 const offsetMinutes = (Number(conf.hours) || 0) * 60 + (Number(conf.minutes) || 0);
@@ -3239,7 +3242,7 @@ app.post('/bosses/apply-reset-boss-time', requireAdmin, async (req, res) => {
 // POST /bosses/save-reset-boss-config
 app.post('/bosses/save-reset-boss-config', requireAdmin, async (req, res) => {
     const { configs, resetTimeConfigs, maintenance_end_time } = req.body;
-    const configsMap = normalizeResetConfigs(configs != null ? configs : resetTimeConfigs);
+    const configsMap = ResetConfigs.toAnchorConfigs(normalizeResetConfigs(configs != null ? configs : resetTimeConfigs), db.getBoss);
 
     if (Object.keys(configsMap).length > 0) {
         await db.saveResetConfigs(configsMap);
@@ -3256,9 +3259,9 @@ app.post('/bosses/save-reset-boss-config', requireAdmin, async (req, res) => {
 
 // POST /bosses/post-maintenance-mode
 app.post('/bosses/post-maintenance-mode', requireAdmin, async (req, res) => {
-    const server = currentServer(req);
+    // Admin tab: every server (owner 2026-12-14).
     await db.batchUpdateBosses(b => {
-        if (b.next_spawn && !RiftSchedule.isRift(b) && Servers.inServer(b, server.id)) {
+        if (b.next_spawn && !RiftSchedule.isRift(b)) {
             return { post_maintenance: true };
         }
         return null;
@@ -3268,9 +3271,8 @@ app.post('/bosses/post-maintenance-mode', requireAdmin, async (req, res) => {
 
 // POST /bosses/cancel-maintenance-mode
 app.post('/bosses/cancel-maintenance-mode', requireAdmin, async (req, res) => {
-    const server = currentServer(req);
     await db.batchUpdateBosses(b => {
-        if (b.post_maintenance && Servers.inServer(b, server.id)) {
+        if (b.post_maintenance) {
             return { post_maintenance: false };
         }
         return null;
@@ -3281,9 +3283,8 @@ app.post('/bosses/cancel-maintenance-mode', requireAdmin, async (req, res) => {
 
 // POST /bosses/reset-maintenance-kill-times
 app.post('/bosses/reset-maintenance-kill-times', requireAdmin, async (req, res) => {
-    const server = currentServer(req);
     await db.batchUpdateBosses(b => {
-        if (b.post_maintenance && Servers.inServer(b, server.id)) {
+        if (b.post_maintenance) {
             return {
                 last_kill_time: null,
                 next_spawn: null,

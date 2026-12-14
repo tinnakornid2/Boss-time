@@ -609,6 +609,7 @@ module.exports = {
                 pre_spawn_expires_at: null,
                 alerted_by: null,
                 server_id: id,
+                copied_from: Number(src.id), // shares main's maintenance delay (reset-time-configs.js)
                 created_at: now,
                 updated_at: now
             };
