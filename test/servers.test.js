@@ -61,36 +61,54 @@ test('a request picks its server by header, then ?server=, then the cookie; unkn
 
 // ---------- routes ----------
 
-test('Admin adds a server; each server page shows only its own bosses, events and invasion settings', async () => {
+test('Admin adds a server; normal bosses are shared, invasion, events and settings are per server', async () => {
     await withServer(async (base) => {
         assert.equal((await send(base, 'POST', '/servers', 'member', { name: 'X' })).status, 403, 'members cannot add servers');
+        const mainBefore = await poll(base);
+        const mainNormal = mainBefore.bosses.filter(b => !b.is_invasion && b.kind !== 'rift');
         const added = await (await send(base, 'POST', '/servers', 'admin', { name: 'Eloni 2', color: '#22c55e', invasionLabel: 'K1', invasionColor: '#ec4899' })).json();
         assert.equal(added.success, true);
         const id = added.id;
         assert.match(id, /^s\d+$/);
-        assert.deepEqual(added.servers.map(s => s.name).slice(-1), ['Eloni 2']);
+        assert.equal(added.copied, mainNormal.length, 'the new server starts with the normal-boss roster');
 
-        const mainBefore = await poll(base);
-        const mainCount = mainBefore.bosses.length;
+        let other = await poll(base, id);
+        assert.deepEqual(other.bosses.map(b => b.name).sort(), mainNormal.map(b => b.name).sort());
+        assert.ok(other.bosses.every(b => !b.next_spawn && !b.is_invasion), 'copies start Unset, no invasion');
 
-        // Admin on the Eloni 2 page adds a boss, an invasion boss and an event.
+        // Admin on the Eloni 2 page adds a normal boss, an invasion boss and an event.
         const h = { 'x-tracker-server': id };
-        assert.equal((await send(base, 'POST', '/bosses', 'admin', { name: 'Srv2 Valefar', interval: 60 }, h)).status, 200);
+        const kill = new Date(Date.now() - 10 * MIN).toISOString();
+        assert.equal((await send(base, 'POST', '/bosses', 'admin', { name: 'Srv2 Valefar', interval: 60, last_kill_time: kill }, h)).status, 200);
         assert.equal((await send(base, 'POST', '/bosses', 'admin', { name: 'Srv2 Medusa', interval: 60, is_invasion: true }, h)).status, 200);
         assert.equal((await send(base, 'POST', '/events', 'admin', { name: 'Srv2 Siege', event_time: '20:00', occurs_on: ['monday'] }, h)).status, 200);
 
-        const other = await poll(base, id);
-        assert.equal(other.currentServer, id);
-        assert.deepEqual(other.bosses.map(b => b.name).sort(), ['Srv2 Medusa', 'Srv2 Valefar']);
+        other = await poll(base, id);
+        const main = await poll(base);
+        const srvVal = other.bosses.find(b => b.name === 'Srv2 Valefar');
+        const mainVal = main.bosses.find(b => b.name === 'Srv2 Valefar');
+        assert.ok(srvVal && mainVal, 'a normal boss is added to every server');
+        assert.ok(srvVal.next_spawn, 'the server it was added on keeps the kill time');
+        assert.equal(mainVal.next_spawn, null, 'other servers start Unset');
+        assert.ok(other.bosses.some(b => b.name === 'Srv2 Medusa'));
+        assert.ok(!main.bosses.some(b => b.name === 'Srv2 Medusa'), 'invasion bosses stay on their server');
         assert.deepEqual(other.allEvents.map(e => e.name), ['Srv2 Siege']);
+        assert.ok(!(main.allEvents || []).some(e => e.name === 'Srv2 Siege'), 'events stay on their server');
         assert.equal(other.invasionLabel, 'K1');
         assert.equal(other.invasionColor, '#ec4899');
 
-        const main = await poll(base);
-        assert.equal(main.currentServer, 'main');
-        assert.equal(main.bosses.length, mainCount, 'the main server page is unchanged');
-        assert.ok(!main.bosses.some(b => b.name.startsWith('Srv2')));
-        assert.ok(!(main.allEvents || []).some(e => e.name === 'Srv2 Siege'));
+        // Rename and recolour on the main page: every server's copy follows, times do not.
+        await send(base, 'PUT', `/bosses/${mainVal.id}`, 'admin', { name: 'Shared Valefar', location: 'Cave', interval: '01:00', color: '#ef4444' });
+        const renamed = db.getBoss(srvVal.id);
+        assert.equal(renamed.name, 'Shared Valefar');
+        assert.equal(renamed.location, 'Cave');
+        assert.equal(renamed.color, '#ef4444');
+        assert.equal(renamed.next_spawn, srvVal.next_spawn, 'times stay per server');
+        await send(base, 'PUT', `/bosses/${srvVal.id}/color`, 'admin', { color: '#22c55e' }, h);
+        assert.equal(db.getBoss(mainVal.id).color, '#22c55e', 'a colour set on any server applies everywhere');
+        // A kill time stays on its own server.
+        await send(base, 'PUT', `/bosses/${mainVal.id}`, 'admin', { last_kill_time: new Date().toISOString() });
+        assert.equal(db.getBoss(srvVal.id).next_spawn, srvVal.next_spawn);
 
         // Hiding invasion on Eloni 2 does not hide it on the main server.
         const mainHidden = db.getSettings().hideInvasionBosses;
@@ -109,12 +127,17 @@ test('Admin adds a server; each server page shows only its own bosses, events an
         assert.equal(db.getBoss(srv2Inv.id).next_spawn, null);
         if (mainInv) assert.equal(db.getBoss(mainInv.id).next_spawn, mainInv.next_spawn, 'main invasion kept');
 
+        // Deleting a normal boss on one server removes it from every server.
+        await send(base, 'DELETE', `/bosses/${srvVal.id}`, 'admin', undefined, h);
+        assert.equal(db.getBoss(srvVal.id), undefined);
+        assert.equal(db.getBoss(mainVal.id), undefined);
+
         // Deleting the server removes its bosses and events; main data stays.
         assert.equal((await send(base, 'DELETE', '/servers/main', 'admin')).status, 400);
         const removed = await (await send(base, 'DELETE', `/servers/${id}`, 'admin')).json();
-        assert.deepEqual(removed.removed, { bosses: 2, events: 1 });
-        assert.ok(!db.getBosses().some(b => b.name.startsWith('Srv2')));
-        assert.equal((await poll(base)).bosses.length, mainCount);
+        assert.deepEqual(removed.removed, { bosses: mainNormal.length + 1, events: 1 });
+        assert.equal(db.getBosses().filter(b => b.server_id === id).length, 0);
+        assert.equal((await poll(base)).bosses.length, mainBefore.bosses.length);
         assert.equal((await poll(base, id)).currentServer, 'main', 'a deleted server falls back to main');
     });
 });

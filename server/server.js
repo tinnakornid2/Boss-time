@@ -2808,6 +2808,21 @@ app.post('/bosses', requireAdmin, async (req, res) => {
     const isInvasionVal = is_invasion !== undefined ? is_invasion : isInvasion;
     const chanceVal = chance_of_appearing !== undefined ? chance_of_appearing : (chanceOfAppearing || '100.00');
 
+    const server = currentServer(req);
+    if (!isInvasionVal) {
+        // Normal bosses are one roster on every server (owner 2026-12-14): add a copy to each
+        // server; only the server being viewed gets the kill time entered in the form.
+        await db.createRosterBosses({
+            name,
+            location: location || '',
+            interval: intervalMinutes,
+            chance_of_appearing: String(chanceVal),
+            color: color ? String(color).trim() : null,
+            timesFor: (serverId) => serverId === server.id ? { last_kill_time: killTime, next_spawn: spawnTime } : {}
+        }, Servers.list(db.getSettings()).map(s => s.id));
+        return respondInertiaOrRedirect(req, res, '/');
+    }
+
     await db.createBoss({
         name,
         location: location || '',
@@ -2817,7 +2832,7 @@ app.post('/bosses', requireAdmin, async (req, res) => {
         color: color ? String(color).trim() : null,
         last_kill_time: killTime,
         next_spawn: spawnTime,
-        server_id: currentServer(req).id
+        server_id: server.id
     });
 
     return respondInertiaOrRedirect(req, res, '/');
@@ -2929,8 +2944,34 @@ app.put('/bosses/:id', requireAdmin, async (req, res) => {
     }
 
     await db.updateBoss(id, updates);
+    await syncRosterCopies(boss, updates);
     return respondInertiaOrRedirect(req, res, '/');
 });
+
+// Shared boss roster: a name, location, interval, chance or colour change on one server's copy
+// of a normal boss is made on every server's copy, in one multipath write. Each copy keeps its
+// own times; an interval change recalculates each copy's next spawn from its own kill time.
+async function syncRosterCopies(boss, updates) {
+    const key = Servers.rosterKey(boss);
+    if (!key) return;
+    const fields = {};
+    for (const field of Servers.ROSTER_FIELDS) {
+        if (updates[field] !== undefined) fields[field] = updates[field];
+    }
+    if (!Object.keys(fields).length) return;
+    await db.batchUpdateBosses(other => {
+        if (other.id === boss.id || Servers.rosterKey(other) !== key) return null;
+        const change = { ...fields };
+        if (fields.interval !== undefined && fields.interval !== other.interval && other.last_kill_time) {
+            const killMs = new Date(other.last_kill_time).getTime();
+            if (Number.isFinite(killMs)) {
+                change.next_spawn = new Date(killMs + fields.interval * 60000).toISOString();
+                clearPreSpawnAlert(change);
+            }
+        }
+        return change;
+    });
+}
 
 // PUT /bosses/:id/color -> Update boss font color specifically
 app.put('/bosses/:id/color', requireAdmin, async (req, res) => {
@@ -2939,6 +2980,7 @@ app.put('/bosses/:id/color', requireAdmin, async (req, res) => {
     if (!boss) return res.status(404).json({ success: false, message: 'Boss not found' });
     const color = req.body.color !== undefined ? (req.body.color ? String(req.body.color).trim() : null) : null;
     const updated = await db.updateBoss(id, { color });
+    await syncRosterCopies(boss, { color });
     if (req.headers['x-inertia']) return respondInertiaOrRedirect(req, res, '/');
     return res.json({ success: true, boss: updated });
 });
@@ -2999,7 +3041,11 @@ app.put('/bosses/:id/sound', requireAdmin, async (req, res) => {
 
 // DELETE /bosses/:id -> Delete boss
 app.delete('/bosses/:id', requireAdmin, async (req, res) => {
-    await db.deleteBoss(Number(req.params.id));
+    const boss = db.getBoss(Number(req.params.id));
+    const key = Servers.rosterKey(boss);
+    // A normal boss leaves every server at once (shared roster); others only their own server.
+    if (key) await db.deleteBossesWhere(b => Servers.rosterKey(b) === key);
+    else await db.deleteBoss(Number(req.params.id));
     return respondInertiaOrRedirect(req, res, '/');
 });
 
@@ -3052,7 +3098,9 @@ app.post('/servers', requireAdmin, async (req, res) => {
     } catch (e) {
         return res.status(503).json({ success: false, message: 'Server is starting, try again' });
     }
-    return serversReply(res, { id });
+    // The new server starts with the shared normal-boss roster, all Unset (owner 2026-12-14).
+    const copied = await db.copyRosterToServer(id);
+    return serversReply(res, { id, copied });
 });
 
 app.put('/servers/:id', requireAdmin, async (req, res) => {

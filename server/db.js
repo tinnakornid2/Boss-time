@@ -530,6 +530,111 @@ module.exports = {
         return removed;
     },
 
+    // Shared boss roster (server/servers.js rosterKey): add one boss to every server at once.
+    // `copies` is [{ server_id, ...timeFields }]; the main copy is the anchor whose ID the others
+    // keep as shared_id. New array positions are written in one multipath update.
+    async createRosterBosses(bossData, serverIds) {
+        const store = load();
+        let nextId = store.bosses.reduce((max, b) => Math.max(max, b.id || 0), 0) + 1;
+        const now = new Date().toISOString();
+        const make = (serverId, anchorId, times) => ({
+            id: nextId++,
+            name: bossData.name,
+            location: bossData.location || '',
+            interval: Number(bossData.interval) || 60,
+            is_invasion: false,
+            chance_of_appearing: bossData.chance_of_appearing || '100.00',
+            color: bossData.color || null,
+            last_kill_time: times.last_kill_time || null,
+            next_spawn: times.next_spawn || null,
+            auto_advanced: false,
+            post_maintenance: false,
+            pinned_alive: false,
+            pre_spawned: false,
+            pre_spawn_expires_at: null,
+            alerted_by: null,
+            ...(serverId && serverId !== 'main' ? { server_id: String(serverId) } : {}),
+            ...(anchorId ? { shared_id: anchorId } : {}),
+            created_at: now,
+            updated_at: now
+        });
+        const times = (serverId) => (bossData.timesFor && bossData.timesFor(serverId)) || {};
+        const created = [];
+        const changes = {};
+        const add = (boss) => {
+            store.bosses.push(boss);
+            changes[store.bosses.length - 1] = boss;
+            created.push(boss);
+        };
+        const anchor = bossData.anchorId ? null : make('main', null, times('main'));
+        if (anchor) add(anchor);
+        const anchorId = anchor ? anchor.id : Number(bossData.anchorId);
+        for (const serverId of serverIds) {
+            if (!serverId || serverId === 'main') continue;
+            add(make(serverId, anchorId, times(serverId)));
+        }
+        if (!created.length) return created;
+        save();
+        await firebase.syncBossUpdates(changes);
+        googleSheets.mirrorMutation('batch_update_bosses', { bosses: changes }, store.meta?.dataRevision, store.settings);
+        return created;
+    },
+
+    // A new server gets a copy of every main-server normal boss, with no times (Unset).
+    async copyRosterToServer(serverId) {
+        const id = String(serverId || '');
+        if (!id || id === 'main') return 0;
+        const store = load();
+        const has = new Set(store.bosses.filter(b => String(b.server_id || '') === id && b.shared_id).map(b => Number(b.shared_id)));
+        let nextId = store.bosses.reduce((max, b) => Math.max(max, b.id || 0), 0) + 1;
+        const now = new Date().toISOString();
+        const changes = {};
+        const roster = store.bosses.filter(b => !b.server_id && !b.is_invasion && b.kind !== 'rift' && !has.has(Number(b.id)));
+        for (const src of roster) {
+            const copy = {
+                id: nextId++,
+                name: src.name,
+                location: src.location || '',
+                interval: Number(src.interval) || 60,
+                is_invasion: false,
+                chance_of_appearing: src.chance_of_appearing || '100.00',
+                color: src.color || null,
+                last_kill_time: null,
+                next_spawn: null,
+                auto_advanced: false,
+                post_maintenance: false,
+                pinned_alive: false,
+                pre_spawned: false,
+                pre_spawn_expires_at: null,
+                alerted_by: null,
+                server_id: id,
+                shared_id: Number(src.id),
+                created_at: now,
+                updated_at: now
+            };
+            store.bosses.push(copy);
+            changes[store.bosses.length - 1] = copy;
+        }
+        if (!roster.length) return 0;
+        save();
+        await firebase.syncBossUpdates(changes);
+        googleSheets.mirrorMutation('batch_update_bosses', { bosses: changes }, store.meta?.dataRevision, store.settings);
+        return roster.length;
+    },
+
+    // Delete several bosses (a roster boss on every server) with one full-array write.
+    async deleteBossesWhere(predicate) {
+        const store = load();
+        const keep = (store.bosses || []).filter(b => !predicate(b));
+        const removed = store.bosses.length - keep.length;
+        if (!removed) return 0;
+        store.bosses = keep;
+        save();
+        await firebase.syncAllBosses(store.bosses);
+        googleSheets.mirrorMutation('sync_full', { store }, store.meta?.dataRevision, store.settings);
+        return removed;
+    },
+
     async batchUpdateBosses(updaterFn) {
         const store = load();
         let changed = false;

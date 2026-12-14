@@ -135,7 +135,21 @@ function serverSetting(settings, serverId, key) {
     return raw ? raw[key] : undefined;
 }
 
+// Shared boss roster (owner 2026-12-14): normal bosses are the same on every server. Each
+// server has its own copy (its own times); the copies of one boss share a roster key: the main
+// server's boss ID (a copy carries it as shared_id). Invasion and rift bosses and events are
+// per server and have no roster key.
+function rosterKey(boss) {
+    if (!boss || boss.is_invasion || boss.kind === 'rift') return null;
+    if (boss.shared_id) return Number(boss.shared_id);
+    return serverOf(boss) === MAIN ? Number(boss.id) : null;
+}
+
+// The roster fields every copy keeps the same. Times and alerts stay per server.
+const ROSTER_FIELDS = ['name', 'location', 'interval', 'chance_of_appearing', 'color'];
+
 module.exports = {
+    rosterKey, ROSTER_FIELDS,
     MAIN, HEADER, COOKIE, MAX_SERVERS, ID_RE, COLOR_RE,
     rawServers, list, get, serverOf, inServer, resolve, nextId, cleanName, cleanColor, invasionSettingsUpdate,
     serverSettingsUpdate: invasionSettingsUpdate, serverSetting

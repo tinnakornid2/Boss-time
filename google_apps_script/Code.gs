@@ -199,7 +199,7 @@ function syncFullStore(ss, store) {
   var bHeaders = [
     'ID', 'Name', 'Location', 'Interval (Min)', 'Chance %', 'Is Invasion',
     'Color', 'Last Kill Time', 'Next Spawn Time', 'Pinned Alive', 'Auto Advanced',
-    'Post Maintenance', 'Pre Spawned', 'Updated At', 'Rift (JSON)', 'Server'
+    'Post Maintenance', 'Pre Spawned', 'Updated At', 'Rift (JSON)', 'Server', 'Shared ID'
   ];
   formatHeader(bSheet, bHeaders);
 
@@ -221,7 +221,8 @@ function syncFullStore(ss, store) {
         b.pre_spawned ? 'YES' : 'NO',
         b.updated_at || new Date().toISOString(),
         riftCell(b),
-        b.server_id || ''
+        b.server_id || '',
+        b.shared_id || ''
       ];
     });
     bSheet.getRange(2, 1, rows.length, bHeaders.length).setValues(rows);
@@ -283,7 +284,8 @@ function updateSingleBoss(ss, boss) {
     boss.pre_spawned ? 'YES' : 'NO',
     boss.updated_at || new Date().toISOString(),
     riftCell(boss),
-    boss.server_id || ''
+    boss.server_id || '',
+    boss.shared_id || ''
   ];
 
   if (rowIndex > 0) {
@@ -437,7 +439,8 @@ function readFullStore(ss) {
         updated_at: row[13] ? String(row[13]) : new Date().toISOString(),
         kind: rift ? 'rift' : undefined,
         rift: rift || undefined,
-        server_id: row[15] ? String(row[15]) : undefined
+        server_id: row[15] ? String(row[15]) : undefined,
+        shared_id: row[16] ? Number(row[16]) : undefined
       });
     }
   }
