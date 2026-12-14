@@ -176,7 +176,7 @@ test('Boss color: Expanded 20+ colors palette and global invasion color synchron
 
     // 2. Verify server PUT /settings/invasion-color endpoint
     assert.ok(serverSrc.includes("app.put('/settings/invasion-color', requireAdmin"));
-    assert.ok(serverSrc.includes("invasionColor: settings.invasionColor"));
+    assert.ok(serverSrc.includes("invasionColor: scoped.invasionColor"), 'each server page carries its own invasion colour');
 
     // 3. Verify admin lock & live sync in realtime-alerts.js
     assert.ok(alertsSrc.includes('syncInvasionSettingsAdminLock'));

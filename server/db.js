@@ -444,6 +444,8 @@ module.exports = {
             pre_spawn_expires_at: null,
             alerted_by: null,
             ...(bossData.kind === 'rift' ? { kind: 'rift', rift: bossData.rift, is_invasion: false, last_kill_time: null, next_spawn: null } : {}),
+            // Game server (server/servers.js); omitted for the main server so old data is unchanged.
+            ...(bossData.server_id && bossData.server_id !== 'main' ? { server_id: String(bossData.server_id) } : {}),
             created_at: new Date().toISOString(),
             updated_at: new Date().toISOString()
         };
@@ -503,6 +505,29 @@ module.exports = {
         await firebase.syncAllBosses(store.bosses);
         googleSheets.mirrorMutation('sync_full', { store }, store.meta?.dataRevision, store.settings);
         return true;
+    },
+
+    // Deleting a game server removes its bosses and events. Like deleteBoss, the bosses array is
+    // rewritten whole because array positions shift; events are always written whole.
+    async deleteServerData(serverId) {
+        const id = String(serverId || '');
+        if (!id || id === 'main') return { bosses: 0, events: 0 };
+        const store = load();
+        const keepBosses = (store.bosses || []).filter(b => String(b.server_id || '') !== id);
+        const keepEvents = (store.allEvents || []).filter(e => String(e.server_id || '') !== id);
+        const removed = { bosses: (store.bosses || []).length - keepBosses.length, events: (store.allEvents || []).length - keepEvents.length };
+        if (removed.bosses) {
+            store.bosses = keepBosses;
+            save();
+            await firebase.syncAllBosses(store.bosses);
+        }
+        if (removed.events) {
+            store.allEvents = keepEvents;
+            save();
+            await firebase.syncAllEvents(store.allEvents);
+        }
+        if (removed.bosses || removed.events) googleSheets.mirrorMutation('sync_full', { store }, store.meta?.dataRevision, store.settings);
+        return removed;
     },
 
     async batchUpdateBosses(updaterFn) {
@@ -610,7 +635,8 @@ module.exports = {
             event_time: eventData.event_time || '21:00',
             occurs_on: eventData.occurs_on || ['saturday', 'sunday'],
             done_on: null,
-            auto_done_minutes: Number(eventData.auto_done_minutes) || 10
+            auto_done_minutes: Number(eventData.auto_done_minutes) || 10,
+            ...(eventData.server_id && eventData.server_id !== 'main' ? { server_id: String(eventData.server_id) } : {})
         };
         newEvent.next_spawn = calculateNextEventSpawn(newEvent, new Date());
         store.allEvents.push(newEvent);

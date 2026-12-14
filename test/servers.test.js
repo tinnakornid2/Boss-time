@@ -1,0 +1,181 @@
+require('./helpers/isolated-data');
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const db = require('../server/db');
+const push = require('../server/push');
+const Servers = require('../server/servers');
+const app = require('../server/server');
+
+const MIN = 60 * 1000;
+
+async function withServer(fn) {
+    const server = app.listen(0);
+    const { port } = server.address();
+    try {
+        await fn(`http://127.0.0.1:${port}`);
+    } finally {
+        server.closeAllConnections();
+        await new Promise(resolve => server.close(resolve));
+    }
+}
+const cookie = (role, extra = '') => `boss_session=${app.createSession(role)}${extra}`;
+const send = (base, method, url, role, body, headers = {}) => fetch(`${base}${url}`, {
+    method,
+    headers: { Cookie: cookie(role), 'Content-Type': 'application/json', Accept: 'application/json', ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body)
+});
+const poll = async (base, serverId) => (await fetch(`${base}/poll`, {
+    headers: { Cookie: cookie('member'), ...(serverId ? { 'x-tracker-server': serverId } : {}) }
+})).json();
+
+// ---------- servers module ----------
+
+test('the main server is the old settings; other servers come from settings.servers', () => {
+    const settings = {
+        serverName: '#Kain7', invasionLabel: 'L3', invasionColor: '#facc15', hideInvasionBosses: true,
+        servers: { s2: { name: 'Eloni 2', color: '#22c55e', invasionLabel: 'K1', invasionColor: '#ec4899', hideInvasionBosses: false, order: 1 } }
+    };
+    const list = Servers.list(settings);
+    assert.deepEqual(list.map(s => s.id), ['main', 's2']);
+    assert.equal(list[0].name, '#Kain7');
+    assert.equal(list[0].hideInvasionBosses, true);
+    assert.equal(list[1].invasionLabel, 'K1');
+    assert.equal(list[1].hideInvasionBosses, false, 'each server hides its own invasion');
+    // A Google Sheets failover gives the servers back as JSON text.
+    assert.equal(Servers.list({ ...settings, servers: JSON.stringify(settings.servers) }).length, 2);
+});
+
+test('a request picks its server by header, then ?server=, then the cookie; unknown means main', () => {
+    const settings = { servers: { s2: { name: 'Eloni 2' } } };
+    const req = (headers = {}, query = {}) => ({ headers, query });
+    assert.equal(Servers.resolve(req({ 'x-tracker-server': 's2' }), settings).id, 's2');
+    assert.equal(Servers.resolve(req({}, { server: 's2' }), settings).id, 's2');
+    assert.equal(Servers.resolve(req({ cookie: 'a=1; bt_server=s2' }), settings).id, 's2');
+    assert.equal(Servers.resolve(req({ 'x-tracker-server': 's9' }), settings).id, 'main', 'deleted server');
+    assert.equal(Servers.resolve(req(), settings).id, 'main');
+    assert.equal(Servers.serverOf({}), 'main');
+    assert.equal(Servers.serverOf({ server_id: 's2' }), 's2');
+});
+
+// ---------- routes ----------
+
+test('Admin adds a server; each server page shows only its own bosses, events and invasion settings', async () => {
+    await withServer(async (base) => {
+        assert.equal((await send(base, 'POST', '/servers', 'member', { name: 'X' })).status, 403, 'members cannot add servers');
+        const added = await (await send(base, 'POST', '/servers', 'admin', { name: 'Eloni 2', color: '#22c55e', invasionLabel: 'K1', invasionColor: '#ec4899' })).json();
+        assert.equal(added.success, true);
+        const id = added.id;
+        assert.match(id, /^s\d+$/);
+        assert.deepEqual(added.servers.map(s => s.name).slice(-1), ['Eloni 2']);
+
+        const mainBefore = await poll(base);
+        const mainCount = mainBefore.bosses.length;
+
+        // Admin on the Eloni 2 page adds a boss, an invasion boss and an event.
+        const h = { 'x-tracker-server': id };
+        assert.equal((await send(base, 'POST', '/bosses', 'admin', { name: 'Srv2 Valefar', interval: 60 }, h)).status, 200);
+        assert.equal((await send(base, 'POST', '/bosses', 'admin', { name: 'Srv2 Medusa', interval: 60, is_invasion: true }, h)).status, 200);
+        assert.equal((await send(base, 'POST', '/events', 'admin', { name: 'Srv2 Siege', event_time: '20:00', occurs_on: ['monday'] }, h)).status, 200);
+
+        const other = await poll(base, id);
+        assert.equal(other.currentServer, id);
+        assert.deepEqual(other.bosses.map(b => b.name).sort(), ['Srv2 Medusa', 'Srv2 Valefar']);
+        assert.deepEqual(other.allEvents.map(e => e.name), ['Srv2 Siege']);
+        assert.equal(other.invasionLabel, 'K1');
+        assert.equal(other.invasionColor, '#ec4899');
+
+        const main = await poll(base);
+        assert.equal(main.currentServer, 'main');
+        assert.equal(main.bosses.length, mainCount, 'the main server page is unchanged');
+        assert.ok(!main.bosses.some(b => b.name.startsWith('Srv2')));
+        assert.ok(!(main.allEvents || []).some(e => e.name === 'Srv2 Siege'));
+
+        // Hiding invasion on Eloni 2 does not hide it on the main server.
+        const mainHidden = db.getSettings().hideInvasionBosses;
+        await send(base, 'PUT', '/settings/invasion-visibility', 'admin', { hide_invasion_bosses: true }, h);
+        assert.equal((await poll(base, id)).hideInvasionBosses, true);
+        assert.equal((await poll(base)).hideInvasionBosses, Boolean(mainHidden), 'main unchanged');
+        await send(base, 'PUT', '/settings/invasion-label', 'admin', { invasion_label: 'K2' }, h);
+        assert.equal((await poll(base, id)).invasionLabel, 'K2');
+        assert.notEqual((await poll(base)).invasionLabel, 'K2');
+
+        // Clearing invasion times on Eloni 2 leaves other servers alone.
+        const srv2Inv = db.getBosses().find(b => b.name === 'Srv2 Medusa');
+        await db.updateBoss(srv2Inv.id, { next_spawn: new Date(Date.now() + 30 * MIN).toISOString() });
+        const mainInv = db.getBosses().find(b => b.is_invasion && Servers.serverOf(b) === 'main' && b.next_spawn);
+        await send(base, 'POST', '/bosses/reset-invasion-kill-times', 'admin', {}, h);
+        assert.equal(db.getBoss(srv2Inv.id).next_spawn, null);
+        if (mainInv) assert.equal(db.getBoss(mainInv.id).next_spawn, mainInv.next_spawn, 'main invasion kept');
+
+        // Deleting the server removes its bosses and events; main data stays.
+        assert.equal((await send(base, 'DELETE', '/servers/main', 'admin')).status, 400);
+        const removed = await (await send(base, 'DELETE', `/servers/${id}`, 'admin')).json();
+        assert.deepEqual(removed.removed, { bosses: 2, events: 1 });
+        assert.ok(!db.getBosses().some(b => b.name.startsWith('Srv2')));
+        assert.equal((await poll(base)).bosses.length, mainCount);
+        assert.equal((await poll(base, id)).currentServer, 'main', 'a deleted server falls back to main');
+    });
+});
+
+test('the dashboard page keeps the server in its URL and lists the servers', async () => {
+    await withServer(async (base) => {
+        const added = await (await send(base, 'POST', '/servers', 'admin', { name: 'Kain 5' })).json();
+        const res = await fetch(`${base}/?server=${added.id}`, { headers: { Cookie: cookie('member'), 'X-Inertia': 'true', Accept: 'application/json' } });
+        const page = await res.json();
+        assert.equal(page.url, `/?server=${added.id}`);
+        assert.equal(page.props.currentServer, added.id);
+        assert.equal(page.props.name, 'Kain 5');
+        assert.ok(page.props.servers.some(s => s.id === 'main'));
+        await send(base, 'DELETE', `/servers/${added.id}`, 'admin');
+    });
+});
+
+// ---------- push ----------
+
+test('push: each device gets only the servers it follows, with the server name in front', () => {
+    const servers = Servers.list({
+        invasionLabel: 'L3', hideInvasionBosses: false,
+        servers: { s2: { name: 'Eloni 2', invasionLabel: 'K1', hideInvasionBosses: false }, s3: { name: 'Kain 5', invasionLabel: 'L5', hideInvasionBosses: true } }
+    });
+    const nowMs = Date.parse('2026-12-14T12:00:00Z');
+    const spawn = new Date(nowMs + 5 * MIN).toISOString();
+    const items = push.collectItems({
+        servers,
+        nowMs,
+        bosses: [
+            { id: 1, name: 'Valefar', next_spawn: spawn },
+            { id: 2, name: 'Medusa', is_invasion: true, next_spawn: spawn },
+            { id: 3, name: 'Valefar', server_id: 's2', next_spawn: spawn },
+            { id: 4, name: 'Cruma', is_invasion: true, server_id: 's2', next_spawn: spawn },
+            { id: 5, name: 'Breka', is_invasion: true, server_id: 's3', next_spawn: spawn },
+            { id: 6, name: 'Ghost', server_id: 's9', next_spawn: spawn }
+        ],
+        events: [{ id: 7, name: 'Siege', server_id: 's2', next_spawn: spawn }]
+    });
+    const label = Object.fromEntries(items.map(i => [i.key, `${i.label ? i.label + ' ' : ''}${i.name}`]));
+    assert.equal(label.boss_1, 'Valefar');
+    assert.equal(label.boss_2, 'L3 Medusa');
+    assert.equal(label.boss_3, 'Eloni 2 Valefar');
+    assert.equal(label.boss_4, 'Eloni 2 K1 Cruma');
+    assert.equal(label.event_7, 'Eloni 2 Siege');
+    assert.equal(label.boss_5, undefined, 'Kain 5 hides its invasion');
+    assert.equal(label.boss_6, undefined, 'a deleted server sends nothing');
+
+    const due = (prefs) => push.dueAlertsForPrefs(push.normalizePrefs(prefs), items, nowMs - MIN, nowMs + MIN)
+        .flatMap(alert => alert.items.map(item => item.key)).sort();
+    assert.deepEqual(due({}), ['boss_1', 'boss_2'], 'default: the main server only');
+    assert.deepEqual(due({ servers: ['s2'] }), ['boss_3', 'boss_4', 'event_7']);
+    assert.deepEqual(due({ servers: ['main', 's2'] }), ['boss_1', 'boss_2', 'boss_3', 'boss_4', 'event_7']);
+    assert.deepEqual(push.normalizePrefs({ servers: ['main', 'bad id', 's2', 's2'] }).servers, ['main', 's2']);
+});
+
+// ---------- browser ----------
+
+test('the dashboard loads the server switcher before the dashboard bundle and live events stay on their server', () => {
+    const html = fs.readFileSync(path.join(__dirname, '..', 'server', 'server.js'), 'utf8');
+    assert.ok(html.indexOf('/js/server-switcher.js') < html.indexOf('/js/realtime-alerts.js'));
+    const alerts = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'realtime-alerts.js'), 'utf8');
+    assert.match(alerts, /if \(isOtherServer\(event\.boss\) \|\| isOtherServer\(event\.event\)\)/);
+});

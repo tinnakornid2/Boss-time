@@ -1571,6 +1571,18 @@ function ensureDownloadAppButton() {
 
     function consumeLiveEvent(event, initial, fromFullSnapshot = false) {
         if (!event || !event.id) return;
+        // Game servers (owner 2026-12-14): this page shows one server (server-switcher.js). Live
+        // events of another server's bosses or events never change this page or play a sound here.
+        const isOtherServer = (item) => {
+            if (!item) return false;
+            const current = (typeof window !== 'undefined' && window.__trackerServer) || 'main';
+            const id = item.server_id && item.server_id !== 'main' ? String(item.server_id) : 'main';
+            return id !== current;
+        };
+        if (isOtherServer(event.boss) || isOtherServer(event.event)) {
+            state.seenEventIds.add(event.id);
+            return;
+        }
         // /poll already contains the authoritative boss and event arrays. An
         // older notification must not replace a newer row (including its color).
         if (!fromFullSnapshot && event.boss) {

@@ -12,6 +12,7 @@ const db = require('./db');
 const push = require('./push');
 const bossReport = require('../public/js/boss-report.js'); // same report logic as the browser panel
 const RiftSchedule = require('../public/js/rift-schedule.js'); // rift dungeon timeline, shared with the browser
+const Servers = require('./servers'); // game servers: every page and write is scoped to one
 
 const app = express();
 const pkg = require('../package.json');
@@ -1687,6 +1688,7 @@ function renderHtml(pageData, title = '#Kain7') {
         <link rel="modulepreload" as="script" href="/build/assets/app-CTdHufbH.js" />
         <link rel="stylesheet" href="/build/assets/app-DIKwFrKw.css?v=${APP_VERSION}" />
         <script src="/js/alert-audio-queue.js?v=${APP_VERSION}"></script>
+        <script src="/js/server-switcher.js?v=${APP_VERSION}"></script>
         <script src="/js/poll-saver.js?v=${APP_VERSION}"></script>
         <script src="/js/rift-schedule.js?v=${APP_VERSION}"></script>
         <script src="/js/realtime-alerts.js?v=${APP_VERSION}" data-role="${userRole === 'admin' ? 'admin' : userRole === 'member' ? 'member' : 'guest'}"></script>
@@ -1979,10 +1981,59 @@ function respondInertiaOrRedirect(req, res, targetUrl = '/') {
     );
 
     if (isInertia) {
-        return sendInertia(req, res, 'dashboard', getDashboardProps(req), targetUrl);
+        return sendInertia(req, res, 'dashboard', getDashboardProps(req), targetUrl === '/' ? dashboardUrl(req) : targetUrl);
     }
     res.setHeader('X-Inertia', 'true');
-    res.redirect(303, targetUrl);
+    res.redirect(303, targetUrl === '/' ? dashboardUrl(req) : targetUrl);
+}
+
+// ---------- Game servers (server/servers.js) ----------
+function currentServer(req) {
+    return Servers.resolve(req, db.getSettings());
+}
+
+// The dashboard URL keeps the server, so a reload or a shared link opens the same server.
+function dashboardUrl(req) {
+    const server = currentServer(req);
+    return server.main ? '/' : `/?server=${encodeURIComponent(server.id)}`;
+}
+
+function serverBosses(server) {
+    return db.getBosses().filter(boss => Servers.inServer(boss, server.id));
+}
+
+function serverEvents(server) {
+    return db.getEvents().filter(event => Servers.inServer(event, server.id));
+}
+
+function serverAllEvents(server) {
+    return db.getAllEvents().filter(event => Servers.inServer(event, server.id));
+}
+
+// What every screen needs about the servers: the list for the switcher and the one shown.
+function serverListForClient(settings) {
+    return Servers.list(settings).map(s => ({
+        id: s.id, name: s.name, color: s.color, main: s.main,
+        invasionLabel: s.invasionLabel, invasionColor: s.invasionColor, hideInvasionBosses: s.hideInvasionBosses
+    }));
+}
+
+// Scoped dashboard data shared by the page props and /poll.
+function serverScopedData(req) {
+    const settings = db.getSettings();
+    const server = Servers.resolve(req, settings);
+    return {
+        server,
+        name: server.name,
+        bosses: serverBosses(server),
+        events: serverEvents(server),
+        allEvents: serverAllEvents(server),
+        hideInvasionBosses: server.hideInvasionBosses,
+        invasionLabel: server.invasionLabel,
+        invasionColor: server.invasionColor,
+        servers: serverListForClient(settings),
+        currentServer: server.id
+    };
 }
 
 function isAuthenticated(req) {
@@ -2033,10 +2084,11 @@ function getDashboardProps(req) {
     const role = getSessionRole(req);
     const isAdmin = role === 'admin';
     const isGuest = role === 'guest';
+    const scoped = serverScopedData(req);
 
     return {
         errors: {},
-        name: settings.serverName || '#Kain7',
+        name: scoped.name,
         auth: {
             user: {
                 id: isAdmin ? 1 : isGuest ? 3 : 2,
@@ -2052,12 +2104,14 @@ function getDashboardProps(req) {
             }
         },
         sidebarOpen: true,
-        bosses: db.getBosses(),
-        events: db.getEvents(),
-        allEvents: db.getAllEvents(),
-        hideInvasionBosses: Boolean(settings.hideInvasionBosses),
-        invasionLabel: settings.invasionLabel || 'L3',
-        invasionColor: settings.invasionColor || '#facc15',
+        bosses: scoped.bosses,
+        events: scoped.events,
+        allEvents: scoped.allEvents,
+        hideInvasionBosses: scoped.hideInvasionBosses,
+        invasionLabel: scoped.invasionLabel,
+        invasionColor: scoped.invasionColor,
+        servers: scoped.servers,
+        currentServer: scoped.currentServer,
         announcement: settings.announcement || null,
         sharedSounds: settings.sharedSounds || null,
         riftHookEnabled: settings.riftHookEnabled === true,
@@ -2089,7 +2143,7 @@ app.all(['/', '/dashboard'], async (req, res) => {
     }
     await db.expireBossAlerts();
     await db.autoAdvanceOverdueBosses();
-    sendInertia(req, res, 'dashboard', getDashboardProps(req), '/');
+    sendInertia(req, res, 'dashboard', getDashboardProps(req), dashboardUrl(req));
 });
 
 // Direct URL shortcuts to password management
@@ -2253,6 +2307,7 @@ app.post('/api/push/tick', async (req, res) => {
             events: db.getEvents(),
             hideInvasion: Boolean(db.getSettings()?.hideInvasionBosses),
             invasionLabel: db.getSettings()?.invasionLabel || 'L3',
+            servers: Servers.list(db.getSettings()),
             calculateBossAutoAdvance: db.calculateBossAutoAdvance,
             since: req.body?.since
         });
@@ -2262,6 +2317,23 @@ app.post('/api/push/tick', async (req, res) => {
         return res.status(500).json({ success: false, message: 'Tick failed' });
     }
 });
+
+// Midnight log rows for every game server. The main server keeps its old names ("Main" and the
+// invasion label); another server is saved under its name, and its invasion bosses under
+// "<name> <label>", so each server's nights stay apart in the log.
+function snapshotAllServers(settings, now) {
+    const all = db.getBosses();
+    const rows = [];
+    for (const server of Servers.list(settings)) {
+        const bosses = all.filter(boss => Servers.inServer(boss, server.id));
+        const part = bossReport.snapshotRows({ bosses, invasionLabel: server.main ? server.invasionLabel : `${server.name} ${server.invasionLabel}` }, now, 7);
+        for (const row of part) {
+            if (!server.main && row.server === bossReport.MAIN_SERVER) row.server = server.name;
+            rows.push(row);
+        }
+    }
+    return rows;
+}
 
 // GET /api/report/snapshot -> midnight log snapshot for the Apps Script trigger
 // (invasionLogTick, Mon/Wed/Fri). Same secret as the push tick. Built from the in-memory
@@ -2276,10 +2348,7 @@ app.get('/api/report/snapshot', (req, res) => {
     res.json({
         success: true,
         takenAt: now,
-        rows: bossReport.snapshotRows({
-            bosses: db.getBosses(),
-            invasionLabel: settings.invasionLabel || 'L3'
-        }, now, 7)
+        rows: snapshotAllServers(settings, now)
     });
 });
 
@@ -2311,7 +2380,15 @@ app.post('/api/report/after-log', async (req, res) => {
     if (process.env.VERCEL && !db.isCloudDataReady()) return res.status(503).json({ success: false, message: 'Data not ready' });
     if (!isAfterLogWindow()) return res.status(409).json({ success: false, message: 'Outside the after-log window' });
     try {
-        await db.updateSettings({ hideInvasionBosses: true });
+        // Every server's invasion is hidden (per-key settings write: the main key, plus the
+        // servers entry only when another server exists).
+        const settingsNow = db.getSettings();
+        const hideAll = { hideInvasionBosses: true };
+        const others = Servers.rawServers(settingsNow);
+        if (Object.keys(others).length) {
+            hideAll.servers = Object.fromEntries(Object.entries(others).map(([id, v]) => [id, { ...v, hideInvasionBosses: true }]));
+        }
+        await db.updateSettings(hideAll);
         let cleared = 0;
         await db.batchUpdateBosses(boss => {
             if (!boss.is_invasion) return null; // never touch normal bosses
@@ -2480,10 +2557,11 @@ app.post('/api/report/sheets', requireAdmin, async (req, res) => {
     const tz = Number(body.tz) === 8 ? 8 : 7;
     const settings = db.getSettings();
     const now = Date.now();
+    const server = currentServer(req);
     const report = bossReport.buildReport({
-        bosses: db.getBosses(),
-        hideInvasionBosses: Boolean(settings.hideInvasionBosses),
-        invasionLabel: settings.invasionLabel || 'L3'
+        bosses: serverBosses(server),
+        hideInvasionBosses: server.hideInvasionBosses,
+        invasionLabel: server.invasionLabel
     }, now, { showUnset: body.showUnset === true, showLocation: body.showLocation === true });
     const result = await require('./google-sheets').writeReport(bossReport.reportSheetData(report, view, now, tz, lang), settings);
     res.status(result.success ? 200 : 502).json(result);
@@ -2501,18 +2579,21 @@ app.get('/poll', async (req, res) => {
     await db.expireBossAlerts();
     await db.autoAdvanceOverdueBosses();
     const settings = db.getSettings();
+    const scoped = serverScopedData(req);
     const payload = {
-        bosses: db.getBosses(),
-        events: db.getEvents(),
-        allEvents: db.getAllEvents(),
+        bosses: scoped.bosses,
+        events: scoped.events,
+        allEvents: scoped.allEvents,
+        servers: scoped.servers,
+        currentServer: scoped.currentServer,
         announcement: settings.announcement || null,
         sharedSounds: settings.sharedSounds || null,
         riftHookEnabled: settings.riftHookEnabled === true,
         appDownloadUrl: settings.appDownloadUrl || null,
         appVersion: APP_VERSION,
-        hideInvasionBosses: Boolean(settings.hideInvasionBosses),
-        invasionLabel: settings.invasionLabel || 'L3',
-        invasionColor: settings.invasionColor || '#facc15',
+        hideInvasionBosses: scoped.hideInvasionBosses,
+        invasionLabel: scoped.invasionLabel,
+        invasionColor: scoped.invasionColor,
         resetTimeConfigs: db.getResetConfigs(),
         savedMaintenanceEndTime: db.getSavedMaintenanceEndTime() || null,
         forceReloadAt: forceReloadAt,
@@ -2590,7 +2671,7 @@ app.post('/bosses/:id/notify', requireAdmin, async (req, res) => {
     if (!boss) return res.status(404).json({ success: false, message: 'Boss not found' });
     const updated = await db.updateBoss(id, getPreSpawnAlertUpdates(boss, getSessionRole(req)));
     if (updated?.pre_spawned) {
-        await push.sendAdminAlert(updated.kind === 'rift' ? RiftSchedule.projectRift(updated, Date.now()) : updated, { hideInvasion: Boolean(db.getSettings()?.hideInvasionBosses), invasionLabel: db.getSettings()?.invasionLabel || 'L3' }).catch(() => {});
+        await push.sendAdminAlert(updated.kind === 'rift' ? RiftSchedule.projectRift(updated, Date.now()) : updated, { hideInvasion: Boolean(db.getSettings()?.hideInvasionBosses), invasionLabel: db.getSettings()?.invasionLabel || 'L3', servers: Servers.list(db.getSettings()) }).catch(() => {});
     }
     if (req.headers['x-inertia']) return respondInertiaOrRedirect(req, res, '/');
     return res.json({ success: true, active: updated.pre_spawned, boss: updated });
@@ -2625,7 +2706,8 @@ async function createRiftBoss(req, res) {
         chance_of_appearing: String(chanceOf(body) !== undefined ? chanceOf(body) : '100'),
         color: body.color ? String(body.color).trim() : null,
         kind: 'rift',
-        rift: parsed.rift
+        rift: parsed.rift,
+        server_id: currentServer(req).id
     });
     return riftReply(req, res, boss);
 }
@@ -2681,7 +2763,7 @@ async function updateRiftBoss(req, res, boss, body) {
         if (chanceOf(body) !== undefined) updates.chance_of_appearing = String(chanceOf(body));
         if (body.color !== undefined) updates.color = body.color ? String(body.color).trim() : null;
     }
-    // Rifts stay on the main server and never hold a stored spawn time.
+    // Rifts never hold a stored spawn time (each stays on the server it was created on).
     Object.assign(updates, { kind: 'rift', is_invasion: false, pinned_alive: false });
     const updated = await db.updateBoss(boss.id, updates);
     return riftReply(req, res, updated);
@@ -2722,7 +2804,8 @@ app.post('/bosses', requireAdmin, async (req, res) => {
         is_invasion: Boolean(isInvasionVal),
         color: color ? String(color).trim() : null,
         last_kill_time: killTime,
-        next_spawn: spawnTime
+        next_spawn: spawnTime,
+        server_id: currentServer(req).id
     });
 
     return respondInertiaOrRedirect(req, res, '/');
@@ -2907,19 +2990,114 @@ app.delete('/bosses/:id', requireAdmin, async (req, res) => {
     return respondInertiaOrRedirect(req, res, '/');
 });
 
+// Invasion label, colour and show/hide belong to the server being viewed (owner 2026-12-14):
+// the main server keeps the top-level settings keys; another server writes only its own entry.
+async function updateServerInvasion(req, fields) {
+    const settings = db.getSettings();
+    const update = Servers.invasionSettingsUpdate(settings, currentServer(req).id, fields);
+    if (update) await db.updateSettings(update);
+}
+
+// ---------- Game servers: Admin adds, edits and deletes (owner 2026-12-14) ----------
+// Stored in settings.servers (one settings key, written only when Admin saves). The main
+// server's name is settings.serverName and its colour settings.mainServerColor.
+function readServerFields(body, current) {
+    const b = body || {};
+    const out = {};
+    if (b.name !== undefined) {
+        const name = Servers.cleanName(b.name, '');
+        if (!name) return { error: 'Enter a server name' };
+        out.name = name;
+    }
+    if (b.color !== undefined) {
+        if (!Servers.COLOR_RE.test(String(b.color || ''))) return { error: 'Pick a colour' };
+        out.color = String(b.color).toLowerCase();
+    }
+    if (b.invasionLabel !== undefined) out.invasionLabel = Servers.cleanName(b.invasionLabel, (current && current.invasionLabel) || 'L3').slice(0, 12);
+    if (b.invasionColor !== undefined) {
+        if (!Servers.COLOR_RE.test(String(b.invasionColor || ''))) return { error: 'Pick an invasion colour' };
+        out.invasionColor = String(b.invasionColor).toLowerCase();
+    }
+    return { fields: out };
+}
+
+function serversReply(res, extra = {}) {
+    return res.json({ success: true, servers: serverListForClient(db.getSettings()), ...extra });
+}
+
+app.post('/servers', requireAdmin, async (req, res) => {
+    const settings = db.getSettings();
+    const all = Servers.rawServers(settings);
+    if (Object.keys(all).length >= Servers.MAX_SERVERS) return res.status(400).json({ success: false, message: 'Too many servers' });
+    const parsed = readServerFields({ invasionLabel: 'L3', color: '#38bdf8', invasionColor: '#facc15', ...req.body });
+    if (parsed.error) return res.status(400).json({ success: false, message: parsed.error });
+    if (!parsed.fields.name) return res.status(400).json({ success: false, message: 'Enter a server name' });
+    const id = Servers.nextId(settings);
+    const order = Object.keys(all).length + 1;
+    try {
+        await db.updateSettings({ servers: { ...all, [id]: { ...parsed.fields, hideInvasionBosses: false, order, created_at: new Date().toISOString() } } });
+    } catch (e) {
+        return res.status(503).json({ success: false, message: 'Server is starting, try again' });
+    }
+    return serversReply(res, { id });
+});
+
+app.put('/servers/:id', requireAdmin, async (req, res) => {
+    const settings = db.getSettings();
+    const server = Servers.get(settings, req.params.id);
+    if (!server) return res.status(404).json({ success: false, message: 'Server not found' });
+    const parsed = readServerFields(req.body, server);
+    if (parsed.error) return res.status(400).json({ success: false, message: parsed.error });
+    const f = parsed.fields;
+    let update;
+    if (server.main) {
+        update = {};
+        if (f.name !== undefined) update.serverName = f.name;
+        if (f.color !== undefined) update.mainServerColor = f.color;
+        if (f.invasionLabel !== undefined) update.invasionLabel = f.invasionLabel;
+        if (f.invasionColor !== undefined) update.invasionColor = f.invasionColor;
+    } else {
+        const all = Servers.rawServers(settings);
+        update = { servers: { ...all, [server.id]: { ...all[server.id], ...f } } };
+    }
+    if (Object.keys(update).length) {
+        try { await db.updateSettings(update); } catch (e) {
+            return res.status(503).json({ success: false, message: 'Server is starting, try again' });
+        }
+    }
+    return serversReply(res, { id: server.id });
+});
+
+// Deleting a server also deletes its bosses and events (the browser confirms first).
+app.delete('/servers/:id', requireAdmin, async (req, res) => {
+    const settings = db.getSettings();
+    const server = Servers.get(settings, req.params.id);
+    if (!server) return res.status(404).json({ success: false, message: 'Server not found' });
+    if (server.main) return res.status(400).json({ success: false, message: 'The main server cannot be deleted' });
+    const all = { ...Servers.rawServers(settings) };
+    delete all[server.id];
+    try {
+        await db.updateSettings({ servers: all });
+    } catch (e) {
+        return res.status(503).json({ success: false, message: 'Server is starting, try again' });
+    }
+    const removed = await db.deleteServerData(server.id);
+    return serversReply(res, { removed });
+});
+
 // PUT /settings/invasion-visibility
 app.put('/settings/invasion-visibility', requireAdmin, async (req, res) => {
     const hide = req.body.hide_invasion_bosses !== undefined
         ? req.body.hide_invasion_bosses
         : req.body.hideInvasionBosses;
-    await db.updateSettings({ hideInvasionBosses: Boolean(hide) });
+    await updateServerInvasion(req, { hideInvasionBosses: Boolean(hide) });
     return respondInertiaOrRedirect(req, res, '/');
 });
 
 // PUT /settings/invasion-label
 app.put('/settings/invasion-label', requireAdmin, async (req, res) => {
     const label = req.body.invasion_label !== undefined ? req.body.invasion_label : req.body.invasionLabel;
-    await db.updateSettings({ invasionLabel: label || 'L3' });
+    await updateServerInvasion(req, { invasionLabel: String(label || 'L3').trim().slice(0, 12) || 'L3' });
     return respondInertiaOrRedirect(req, res, '/');
 });
 
@@ -2927,7 +3105,7 @@ app.put('/settings/invasion-label', requireAdmin, async (req, res) => {
 app.put('/settings/invasion-color', requireAdmin, async (req, res) => {
     const color = req.body.invasion_color !== undefined ? req.body.invasion_color : req.body.invasionColor;
     const finalColor = color ? String(color).trim() : '#facc15';
-    await db.updateSettings({ invasionColor: finalColor });
+    await updateServerInvasion(req, { invasionColor: finalColor });
     if (req.headers.accept && req.headers.accept.includes('application/json') && !req.headers['x-inertia']) {
         return res.json({ success: true, invasionColor: finalColor });
     }
@@ -2936,8 +3114,9 @@ app.put('/settings/invasion-color', requireAdmin, async (req, res) => {
 
 // POST /bosses/reset-invasion-kill-times
 app.post('/bosses/reset-invasion-kill-times', requireAdmin, async (req, res) => {
+    const server = currentServer(req);
     await db.batchUpdateBosses(b => {
-        if (b.is_invasion) {
+        if (b.is_invasion && Servers.inServer(b, server.id)) {
             return {
                 last_kill_time: null,
                 next_spawn: null,
@@ -2967,9 +3146,11 @@ app.post('/bosses/apply-reset-boss-time', requireAdmin, async (req, res) => {
 
         const savedConfigs = db.getResetConfigs();
         const configsMap = configs == null ? savedConfigs : normalizeResetConfigs(configs);
+        const server = currentServer(req);
 
         await db.batchUpdateBosses(boss => {
             if (RiftSchedule.isRift(boss)) return null; // rifts keep their own schedule
+            if (!Servers.inServer(boss, server.id)) return null; // other servers are never touched
             const conf = getResetConfig(configsMap, boss) || getResetConfig(savedConfigs, boss);
             if (conf) {
                 const offsetMinutes = (Number(conf.hours) || 0) * 60 + (Number(conf.minutes) || 0);
@@ -3014,8 +3195,9 @@ app.post('/bosses/save-reset-boss-config', requireAdmin, async (req, res) => {
 
 // POST /bosses/post-maintenance-mode
 app.post('/bosses/post-maintenance-mode', requireAdmin, async (req, res) => {
+    const server = currentServer(req);
     await db.batchUpdateBosses(b => {
-        if (b.next_spawn && !RiftSchedule.isRift(b)) {
+        if (b.next_spawn && !RiftSchedule.isRift(b) && Servers.inServer(b, server.id)) {
             return { post_maintenance: true };
         }
         return null;
@@ -3025,8 +3207,9 @@ app.post('/bosses/post-maintenance-mode', requireAdmin, async (req, res) => {
 
 // POST /bosses/cancel-maintenance-mode
 app.post('/bosses/cancel-maintenance-mode', requireAdmin, async (req, res) => {
+    const server = currentServer(req);
     await db.batchUpdateBosses(b => {
-        if (b.post_maintenance) {
+        if (b.post_maintenance && Servers.inServer(b, server.id)) {
             return { post_maintenance: false };
         }
         return null;
@@ -3037,8 +3220,9 @@ app.post('/bosses/cancel-maintenance-mode', requireAdmin, async (req, res) => {
 
 // POST /bosses/reset-maintenance-kill-times
 app.post('/bosses/reset-maintenance-kill-times', requireAdmin, async (req, res) => {
+    const server = currentServer(req);
     await db.batchUpdateBosses(b => {
-        if (b.post_maintenance) {
+        if (b.post_maintenance && Servers.inServer(b, server.id)) {
             return {
                 last_kill_time: null,
                 next_spawn: null,
@@ -3120,7 +3304,8 @@ app.post('/events', requireAdmin, async (req, res) => {
         color: req.body.color ? String(req.body.color).trim() : null,
         event_time: req.body.event_time || '21:00',
         occurs_on: req.body.occurs_on || ['saturday', 'sunday'],
-        auto_done_minutes: Number(req.body.auto_done_minutes) || 10
+        auto_done_minutes: Number(req.body.auto_done_minutes) || 10,
+        server_id: currentServer(req).id
     });
     return respondInertiaOrRedirect(req, res, '/');
 });

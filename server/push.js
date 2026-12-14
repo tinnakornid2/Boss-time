@@ -22,8 +22,12 @@ const DEFAULT_PREFS = Object.freeze({
     mutedIds: [],
     quietStart: null,
     quietEnd: null,
-    lang: 'en'
+    lang: 'en',
+    // Game servers this device follows (server ids, server/servers.js). The main server only
+    // by default, so a new server never adds alerts to a device until its owner ticks it.
+    servers: ['main']
 });
+const SERVER_ID_RE = /^(main|s[0-9]{1,6})$/;
 const TICK_INTERVAL_MS = 60 * 1000;
 const MAX_WINDOW_MS = 180 * 1000;
 const SENT_KEY_TTL_MS = 3 * 60 * 60 * 1000;
@@ -106,7 +110,8 @@ function normalizePrefs(input = {}, base = DEFAULT_PREFS) {
         ...DEFAULT_PREFS,
         ...base,
         leads: [...(base.leads || DEFAULT_PREFS.leads)],
-        mutedIds: [...(base.mutedIds || [])]
+        mutedIds: [...(base.mutedIds || [])],
+        servers: [...(Array.isArray(base.servers) ? base.servers : DEFAULT_PREFS.servers)]
     };
     if (!input || typeof input !== 'object') return prefs;
     if (Array.isArray(input.leads)) {
@@ -125,6 +130,9 @@ function normalizePrefs(input = {}, base = DEFAULT_PREFS) {
         }
     }
     if (input.lang === 'en' || input.lang === 'th') prefs.lang = input.lang;
+    if (Array.isArray(input.servers)) {
+        prefs.servers = [...new Set(input.servers.map(String).filter(id => SERVER_ID_RE.test(id)))].slice(0, 40);
+    }
     return prefs;
 }
 
@@ -161,6 +169,21 @@ function invasionLabelOf(boss, invasionLabel) {
     return boss && boss.is_invasion ? String(invasionLabel || 'L3').trim() : '';
 }
 
+// Game servers (owner 2026-12-14). With a server list, every item carries its server id and a
+// label: main-server bosses keep the old label (invasion label only), another server's
+// bosses and events get its name in front ("Eloni 2 Valefar", invasion "Eloni 2 K1 Valefar").
+// Each server hides its own invasion bosses. A boss of a deleted server is skipped.
+function serverOfItem(servers, item) {
+    if (!Array.isArray(servers)) return null;
+    const id = item && item.server_id && item.server_id !== 'main' ? String(item.server_id) : 'main';
+    return servers.find(server => server.id === id) || false;
+}
+
+function serverLabel(server, boss) {
+    if (!server || server.main) return boss && boss.is_invasion ? String(server ? server.invasionLabel : '').trim() : '';
+    return boss && boss.is_invasion ? `${server.name} ${server.invasionLabel}` : server.name;
+}
+
 function effectiveBossSpawnMs(boss, nowMs, calculateBossAutoAdvance) {
     const advance = typeof calculateBossAutoAdvance === 'function' ? calculateBossAutoAdvance(boss, nowMs) : null;
     const spawnMs = new Date(advance?.next_spawn || boss.next_spawn).getTime();
@@ -171,23 +194,34 @@ function effectiveBossSpawnMs(boss, nowMs, calculateBossAutoAdvance) {
 }
 
 // Flatten bosses and events into alertable items with an effective spawn time.
-function collectItems({ bosses = [], events = [], hideInvasion = false, invasionLabel = '', nowMs, calculateBossAutoAdvance }) {
+function collectItems({ bosses = [], events = [], hideInvasion = false, invasionLabel = '', servers = null, nowMs, calculateBossAutoAdvance }) {
     const items = [];
     for (const boss of bosses) {
         // A projected rift is pinned from its start, so a rift with no lobby still alerts at that moment.
         if (!boss || !boss.next_spawn || (boss.pinned_alive && boss.kind !== 'rift') || boss.post_maintenance) continue;
-        if (boss.is_invasion && hideInvasion) continue;
+        const server = serverOfItem(servers, boss);
+        if (server === false) continue;
+        if (boss.is_invasion && (server ? server.hideInvasionBosses : hideInvasion)) continue;
         const spawnMs = effectiveBossSpawnMs(boss, nowMs, calculateBossAutoAdvance);
         if (spawnMs === null) continue;
-        items.push({ key: `boss_${boss.id}`, kind: 'boss', id: boss.id, invasion: Boolean(boss.is_invasion), label: invasionLabelOf(boss, invasionLabel), name: String(boss.name || ''), location: String(boss.location || ''), spawnMs });
+        const label = server ? serverLabel(server, boss) : invasionLabelOf(boss, invasionLabel);
+        items.push({ key: `boss_${boss.id}`, kind: 'boss', id: boss.id, invasion: Boolean(boss.is_invasion), ...(server ? { server: server.id } : {}), label, name: String(boss.name || ''), location: String(boss.location || ''), spawnMs });
     }
     for (const event of events) {
         if (!event || !event.next_spawn || event.pinned_alive || event.post_maintenance) continue;
+        const server = serverOfItem(servers, event);
+        if (server === false) continue;
         const spawnMs = new Date(event.next_spawn).getTime();
         if (!Number.isFinite(spawnMs)) continue;
-        items.push({ key: `event_${event.id}`, kind: 'event', id: event.id, label: '', name: String(event.name || ''), location: String(event.location || ''), spawnMs });
+        items.push({ key: `event_${event.id}`, kind: 'event', id: event.id, ...(server ? { server: server.id } : {}), label: server ? serverLabel(server, event) : '', name: String(event.name || ''), location: String(event.location || ''), spawnMs });
     }
     return items;
+}
+
+function followsServer(prefs, serverId) {
+    if (!serverId) return true;
+    const list = Array.isArray(prefs.servers) ? prefs.servers : DEFAULT_PREFS.servers;
+    return list.includes(serverId);
 }
 
 // Alerts due in (windowStart, windowEnd] for one device, grouped by kind/type/minutes.
@@ -202,6 +236,7 @@ function dueAlertsForPrefs(prefs, items, windowStart, windowEnd) {
     };
     for (const item of items) {
         if (muted.has(item.key)) continue;
+        if (!followsServer(prefs, item.server)) continue;
         if (item.kind === 'event' && !prefs.events) continue;
         if (item.invasion && prefs.invasion === false) continue;
         for (const lead of prefs.leads || []) {
@@ -257,8 +292,8 @@ function buildAlertMessage(alert, lang = 'en') {
     return { title: `${icon} ${title}`, body, tag: shortTag(`${kind}|${type}|${minutes}|${identity}`), url: '/' };
 }
 
-function buildAdminMessage(boss, lang = 'en', invasionLabel = '') {
-    const name = displayName({ name: String(boss.name || ''), label: invasionLabelOf(boss, invasionLabel) });
+function buildAdminMessage(boss, lang = 'en', invasionLabel = '', server = null) {
+    const name = displayName({ name: String(boss.name || ''), label: server ? serverLabel(server, boss) : invasionLabelOf(boss, invasionLabel) });
     const th = lang === 'th';
     const spawnMs = new Date(boss.next_spawn || NaN).getTime();
     return {
@@ -457,14 +492,14 @@ function tickWindowStart(since, nowMs) {
 }
 
 // Called once a minute by the external trigger.
-async function tick({ bosses, events, hideInvasion, invasionLabel = '', calculateBossAutoAdvance, since = null, nowMs = Date.now() }) {
+async function tick({ bosses, events, hideInvasion, invasionLabel = '', servers = null, calculateBossAutoAdvance, since = null, nowMs = Date.now() }) {
     if (!isConfigured()) return { enabled: false, sent: 0, until: nowMs };
     await ensureLoaded();
     const windowEnd = nowMs;
     const windowStart = tickWindowStart(since, nowMs);
     if (windowStart >= windowEnd) return { enabled: true, sent: 0, until: Math.max(windowStart, nowMs) };
 
-    const items = collectItems({ bosses, events, hideInvasion, invasionLabel, nowMs, calculateBossAutoAdvance });
+    const items = collectItems({ bosses, events, hideInvasion, invasionLabel, servers, nowMs, calculateBossAutoAdvance });
     const jobs = [];
     for (const [id, record] of [...subscriptions.entries()]) {
         // Skip rather than delete: settings may not be loaded yet on a cold instance, and a
@@ -485,9 +520,11 @@ async function tick({ bosses, events, hideInvasion, invasionLabel = '', calculat
 }
 
 // Admin double-click alert: sent immediately, bounded so the request never hangs.
-async function sendAdminAlert(boss, { hideInvasion = false, invasionLabel = '', nowMs = Date.now() } = {}) {
+async function sendAdminAlert(boss, { hideInvasion = false, invasionLabel = '', servers = null, nowMs = Date.now() } = {}) {
     if (!isConfigured() || !boss || !boss.pre_spawned) return { sent: 0 };
-    if (boss.is_invasion && hideInvasion) return { sent: 0 };
+    const server = serverOfItem(servers, boss);
+    if (server === false) return { sent: 0 };
+    if (boss.is_invasion && (server ? server.hideInvasionBosses : hideInvasion)) return { sent: 0 };
     const work = (async () => {
         await ensureLoaded();
         const jobs = [];
@@ -496,7 +533,8 @@ async function sendAdminAlert(boss, { hideInvasion = false, invasionLabel = '', 
             const prefs = normalizePrefs(record.prefs);
             if (!prefs.adminAlerts || prefs.mutedIds.includes(`boss_${boss.id}`) || inQuietHours(prefs, nowMs)) continue;
             if (boss.is_invasion && prefs.invasion === false) continue;
-            jobs.push(sendToRecord(id, record, buildAdminMessage(boss, prefs.lang, invasionLabel)));
+            if (server && !followsServer(prefs, server.id)) continue;
+            jobs.push(sendToRecord(id, record, buildAdminMessage(boss, prefs.lang, invasionLabel, server)));
         }
         const results = await Promise.allSettled(jobs);
         return { sent: results.filter(r => r.status === 'fulfilled' && r.value === true).length };

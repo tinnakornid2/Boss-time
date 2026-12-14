@@ -31,6 +31,8 @@
             admin_alerts: 'Admin alerts (double-click)',
             events: 'Events',
             announcements: 'Admin announcements',
+            servers: 'Servers to alert',
+            servers_note: 'Pick the game servers this device gets boss and event alerts for. The lists below are for the server you are viewing.',
             invasion: 'Invasion bosses',
             invasion_list: 'Invasion bosses to alert',
             invasion_hidden: 'Invasion is hidden on the dashboard, so invasion alerts are paused. They resume when Admin shows it again.',
@@ -100,6 +102,8 @@
             admin_alerts: 'เมื่อ Admin กดเตือน (ดับเบิลคลิก)',
             events: 'กิจกรรม',
             announcements: 'ข้อความประกาศจาก Admin',
+            servers: 'เซิร์ฟที่จะแจ้งเตือน',
+            servers_note: 'เลือกเซิร์ฟที่เครื่องนี้จะรับแจ้งเตือนบอสและกิจกรรม รายการด้านล่างเป็นของเซิร์ฟที่เปิดดูอยู่',
             invasion: 'บอสอินเวชั่น',
             invasion_list: 'บอสอินเวชั่นที่จะเตือน',
             invasion_hidden: 'ตอนนี้ปิดการมองเห็นอินเวชั่นบนเว็บอยู่ จึงหยุดแจ้งเตือนบอสอินเวชั่นไว้ก่อน จะกลับมาเตือนเมื่อ Admin เปิดการมองเห็นอีกครั้ง',
@@ -383,6 +387,7 @@
             // Invasion visibility is the shared dashboard setting; the server pauses invasion
             // alerts while it is hidden, and the panel says so.
             hideInvasion: Boolean(data.hideInvasionBosses),
+            servers: Array.isArray(data.servers) ? data.servers : [],
             invasionLabel: String(data.invasionLabel || '').trim(),
             bosses: bosses.filter(b => !b.is_invasion).map(toItem).sort(byName),
             invasionBosses: bosses.filter(b => b.is_invasion).map(toItem).sort(byName),
@@ -437,8 +442,8 @@
     }
 
     async function renderPrefs() {
-        const draft = { ...prefs, leads: [...prefs.leads], mutedIds: [...prefs.mutedIds] };
-        let items = { bosses: [], invasionBosses: [], events: [], hideInvasion: false, invasionLabel: '' };
+        const draft = { ...prefs, leads: [...prefs.leads], mutedIds: [...prefs.mutedIds], servers: [...(Array.isArray(prefs.servers) ? prefs.servers : ['main'])] };
+        let items = { bosses: [], invasionBosses: [], events: [], hideInvasion: false, invasionLabel: '', servers: [] };
         try { items = await loadCatalog(); } catch (_) {}
         if (!modal || view !== 'main') return;
         const quietOn = Boolean(draft.quietStart && draft.quietEnd);
@@ -451,6 +456,13 @@
             h('div', null, (config.leadChoices || []).map(n => toggleChip(tr('min', { n }), draft.leads.includes(n), (on) => {
                 draft.leads = on ? [...new Set([...draft.leads, n])] : draft.leads.filter(x => x !== n);
             }))),
+            ...(items.servers.length > 1 ? [
+                h('h3', null, tr('servers')),
+                h('div', null, items.servers.map(server => toggleChip(server.name, draft.servers.includes(server.id), (on) => {
+                    draft.servers = on ? [...new Set([...draft.servers, server.id])] : draft.servers.filter(id => id !== server.id);
+                }))),
+                h('p', { class: 'pa-note' }, tr('servers_note'))
+            ] : []),
             switchRow(tr('at_spawn'), draft.atSpawn, (on) => { draft.atSpawn = on; }),
             switchRow(tr('admin_alerts'), draft.adminAlerts, (on) => { draft.adminAlerts = on; }),
             switchRow(tr('announcements'), draft.announcements !== false, (on) => { draft.announcements = on; }),

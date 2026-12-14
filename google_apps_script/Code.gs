@@ -199,7 +199,7 @@ function syncFullStore(ss, store) {
   var bHeaders = [
     'ID', 'Name', 'Location', 'Interval (Min)', 'Chance %', 'Is Invasion',
     'Color', 'Last Kill Time', 'Next Spawn Time', 'Pinned Alive', 'Auto Advanced',
-    'Post Maintenance', 'Pre Spawned', 'Updated At', 'Rift (JSON)'
+    'Post Maintenance', 'Pre Spawned', 'Updated At', 'Rift (JSON)', 'Server'
   ];
   formatHeader(bSheet, bHeaders);
 
@@ -220,7 +220,8 @@ function syncFullStore(ss, store) {
         b.post_maintenance ? 'YES' : 'NO',
         b.pre_spawned ? 'YES' : 'NO',
         b.updated_at || new Date().toISOString(),
-        riftCell(b)
+        riftCell(b),
+        b.server_id || ''
       ];
     });
     bSheet.getRange(2, 1, rows.length, bHeaders.length).setValues(rows);
@@ -281,7 +282,8 @@ function updateSingleBoss(ss, boss) {
     boss.post_maintenance ? 'YES' : 'NO',
     boss.pre_spawned ? 'YES' : 'NO',
     boss.updated_at || new Date().toISOString(),
-    riftCell(boss)
+    riftCell(boss),
+    boss.server_id || ''
   ];
 
   if (rowIndex > 0) {
@@ -312,7 +314,7 @@ function syncEvents(ss, events) {
   var sheet = getOrCreateSheet(ss, SHEET_EVENTS);
   sheet.clearContents();
 
-  var headers = ['ID', 'Name', 'Location', 'Event Time', 'Occurs On', 'Auto Done (Min)', 'Done On', 'Pinned Alive', 'Next Spawn', 'Color'];
+  var headers = ['ID', 'Name', 'Location', 'Event Time', 'Occurs On', 'Auto Done (Min)', 'Done On', 'Pinned Alive', 'Next Spawn', 'Color', 'Server'];
   formatHeader(sheet, headers);
 
   if (events && events.length > 0) {
@@ -328,7 +330,8 @@ function syncEvents(ss, events) {
         ev.done_on || '',
         ev.pinned_alive ? 'YES' : 'NO',
         ev.next_spawn || '',
-        ev.color || ''
+        ev.color || '',
+        ev.server_id || ''
       ];
     });
     sheet.getRange(2, 1, rows.length, headers.length).setValues(rows);
@@ -433,7 +436,8 @@ function readFullStore(ss) {
         pre_spawned: String(row[12]) === 'YES',
         updated_at: row[13] ? String(row[13]) : new Date().toISOString(),
         kind: rift ? 'rift' : undefined,
-        rift: rift || undefined
+        rift: rift || undefined,
+        server_id: row[15] ? String(row[15]) : undefined
       });
     }
   }
@@ -455,7 +459,8 @@ function readFullStore(ss) {
         done_on: erow[6] ? String(erow[6]) : null,
         pinned_alive: String(erow[7]) === 'YES',
         next_spawn: erow[8] ? String(erow[8]) : null,
-        color: erow[9] ? String(erow[9]).trim() : null
+        color: erow[9] ? String(erow[9]).trim() : null,
+        server_id: erow[10] ? String(erow[10]) : undefined
       });
     }
     store.events = store.allEvents;
@@ -470,6 +475,8 @@ function readFullStore(ss) {
       var sVal = sValues[k][1];
       if (sKey === 'resetTimeConfigs') {
         try { store.resetTimeConfigs = JSON.parse(sVal); } catch (e) {}
+      } else if (sKey === 'servers') {
+        try { store.settings.servers = JSON.parse(sVal); } catch (e) {}
       } else {
         store.settings[sKey] = sVal;
       }
