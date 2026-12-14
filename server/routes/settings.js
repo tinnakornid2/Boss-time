@@ -9,9 +9,23 @@ function hashPassword(password) {
     const digest = crypto.scryptSync(password, salt, 64).toString('hex');
     return `scrypt$${salt}$${digest}`;
 }
+function verifyScrypt(password, stored) {
+    const [kind, salt, hex] = String(stored || '').split('$');
+    if (kind !== 'scrypt' || !salt || !hex) return false;
+    const expected = Buffer.from(hex, 'hex');
+    const actual = crypto.scryptSync(password, salt, expected.length);
+    return expected.length > 0 && crypto.timingSafeEqual(expected, actual);
+}
 function requireAdmin(req, res, next) {
     if (req.user && req.user.role === 'admin') return next();
     return res.status(403).json({ success: false, message: 'Admin access required' });
+}
+
+// Guest passes belong to the server the Admin is viewing (game servers); main = no server_id.
+function ownServer(req) {
+    const fn = req.app?.get('currentServerId');
+    const id = typeof fn === 'function' ? fn(req) : 'main';
+    return id && id !== 'main' ? id : null;
 }
 
 // GET /api/settings/passwords (Admin only)
@@ -44,6 +58,17 @@ router.post('/passwords', requireAdmin, async (req, res) => {
         return res.status(400).json({ success: false, message: 'รหัสผ่านต้องมีความยาวอย่างน้อย 8 ตัวอักษร' });
     }
 
+    // Game servers: the login finds the server from the password, so a main password must not
+    // be the same as any server's Member password.
+    const settingsNow = db.getSettings() || {};
+    const serverEntries = Object.values(settingsNow.servers && typeof settingsNow.servers === 'object' ? settingsNow.servers : {});
+    for (const pass of [adminPassword, memberPassword]) {
+        if (typeof pass !== 'string' || pass.trim().length < 8) continue;
+        if (serverEntries.some(entry => entry && entry.memberPasswordHash && verifyScrypt(pass.trim(), entry.memberPasswordHash))) {
+            return res.status(400).json({ success: false, message: 'รหัสผ่านนี้ถูกใช้กับเซิร์ฟอื่นแล้ว' });
+        }
+    }
+
     await db.updateSettings(updates);
 
     const createSessionFn = req.app?.get('createSession');
@@ -62,18 +87,20 @@ router.post('/passwords', requireAdmin, async (req, res) => {
     });
 });
 
-// GUEST PASSWORDS (Admin only)
+// GUEST PASSWORDS (Admin only): the list and new passes are for the server being viewed.
+const guestsOf = (req) => db.getTemporaryPasswords().filter(t => (t.server_id || null) === ownServer(req));
+
 router.get('/guest-passwords', requireAdmin, (req, res) => {
     res.json({
         success: true,
-        passwords: db.getTemporaryPasswords()
+        passwords: guestsOf(req)
     });
 });
 
 router.post('/guest-passwords', requireAdmin, async (req, res) => {
     const { label, password, durationHours, expiresAt } = req.body;
     try {
-        const created = await db.createTemporaryPassword({ label, password, durationHours, expiresAt });
+        const created = await db.createTemporaryPassword({ label, password, durationHours, expiresAt, serverId: ownServer(req) });
         res.json({
             success: true,
             message: 'สร้างรหัสผ่านชั่วคราวเรียบร้อยแล้ว',
@@ -85,7 +112,8 @@ router.post('/guest-passwords', requireAdmin, async (req, res) => {
 });
 
 router.delete('/guest-passwords/:id', requireAdmin, async (req, res) => {
-    const success = await db.deleteTemporaryPassword(req.params.id);
+    const own = guestsOf(req).some(t => t.id === req.params.id);
+    const success = own && await db.deleteTemporaryPassword(req.params.id);
     if (!success) {
         return res.status(404).json({ success: false, message: 'ไม่พบรหัสผ่านที่ต้องการลบ' });
     }

@@ -12,8 +12,7 @@ const db = require('./db');
 const push = require('./push');
 const bossReport = require('../public/js/boss-report.js'); // same report logic as the browser panel
 const RiftSchedule = require('../public/js/rift-schedule.js'); // rift dungeon timeline, shared with the browser
-const Servers = require('./servers');
-const ResetConfigs = require('./reset-time-configs'); // game servers: every page and write is scoped to one
+const Servers = require('./servers'); // game servers: every page and write is scoped to one
 
 const app = express();
 const pkg = require('../package.json');
@@ -82,8 +81,18 @@ function sessionSecret() {
     return cachedSessionSecret;
 }
 
-function getPasswordFingerprint(role, guestId = null) {
+// Game servers (owner 2026-12-15): Admin has the server bar and sees every server; each server
+// has its own Member password (settings.servers[id].memberPasswordHash). A Member session made
+// with it carries the server and sees only that server; changing the password or deleting the
+// server ends it like any password change.
+function getPasswordFingerprint(role, guestId = null, serverId = null) {
     const settings = db.getSettings() || {};
+    if (serverId && serverId !== 'main' && role !== 'guest') {
+        const entry = Servers.rawServers(settings)[serverId];
+        const raw = entry && role === 'member' ? entry.memberPasswordHash : null;
+        if (!raw) return null;
+        return crypto.createHash('sha256').update(`${role}:${serverId}:${raw}`).digest('hex').slice(0, 16);
+    }
     if (role === 'admin') {
         const raw = settings.adminPasswordHash || settings.adminPassword || '';
         return crypto.createHash('sha256').update(`admin:${raw}`).digest('hex').slice(0, 16);
@@ -97,6 +106,7 @@ function getPasswordFingerprint(role, guestId = null) {
         const entry = tempPasswords.find(t => t.id === guestId);
         if (!entry) return null;
         if (new Date(entry.expiresAt).getTime() <= Date.now()) return null;
+        if ((entry.server_id || null) !== (serverId && serverId !== 'main' ? serverId : null)) return null;
         const raw = entry.passwordHash || entry.password || '';
         return crypto.createHash('sha256').update(`guest:${entry.id}:${raw}`).digest('hex').slice(0, 16);
     }
@@ -105,13 +115,14 @@ function getPasswordFingerprint(role, guestId = null) {
 
 function createSession(role, maxAgeSeconds = SESSION_MAX_AGE_SECONDS, extra = {}) {
     const effectiveAge = Math.max(60, Number(maxAgeSeconds) || SESSION_MAX_AGE_SECONDS);
-    const pfp = extra.pfp || getPasswordFingerprint(role, extra.guestId);
+    const pfp = extra.pfp || getPasswordFingerprint(role, extra.guestId, extra.server);
     const payloadData = {
         role,
         exp: Date.now() + effectiveAge * 1000,
         pfp: pfp || ''
     };
     if (extra.guestId) payloadData.guestId = extra.guestId;
+    if (extra.server && extra.server !== 'main') payloadData.server = String(extra.server);
     const payload = Buffer.from(JSON.stringify(payloadData)).toString('base64url');
     const signature = crypto.createHmac('sha256', sessionSecret()).update(payload).digest('base64url');
     return `${payload}.${signature}`;
@@ -127,7 +138,7 @@ function readSession(value) {
         if (!['admin', 'member', 'guest'].includes(data.role) || Number(data.exp) <= Date.now()) return null;
         
         // Enforce password fingerprint validation to immediately invalidate sessions when password changes
-        const currentPfp = getPasswordFingerprint(data.role, data.guestId);
+        const currentPfp = getPasswordFingerprint(data.role, data.guestId, data.server || null);
         if (!currentPfp || data.pfp !== currentPfp) return null;
 
         return data;
@@ -139,6 +150,8 @@ function readSession(value) {
 app.set('createSession', createSession);
 app.set('readSession', readSession);
 app.set('getPasswordFingerprint', getPasswordFingerprint);
+app.set('passwordInUse', (...args) => passwordInUse(...args));
+app.set('currentServerId', (req) => currentServer(req).id);
 push.configure({ getPasswordFingerprint });
 
 function verifyPassword(password, plaintext, storedHash) {
@@ -1991,7 +2004,10 @@ function respondInertiaOrRedirect(req, res, targetUrl = '/') {
 
 // ---------- Game servers (server/servers.js) ----------
 function currentServer(req) {
-    return Servers.resolve(req, db.getSettings());
+    const settings = db.getSettings();
+    const locked = sessionServer(req);
+    if (locked) return Servers.get(settings, locked) || Servers.get(settings, 'main');
+    return Servers.resolve(req, settings);
 }
 
 // The dashboard URL keeps the server, so a reload or a shared link opens the same server.
@@ -2013,8 +2029,12 @@ function serverAllEvents(server) {
 }
 
 // What every screen needs about the servers: the list for the switcher and the one shown.
-function serverListForClient(settings) {
-    return Servers.list(settings).map(s => ({
+function serverListForClient(settings, req) {
+    const locked = req ? sessionServer(req) : null;
+    const manager = req ? isMainAdmin(req) : false;
+    const raw = Servers.rawServers(settings);
+    return Servers.list(settings).filter(s => !locked || s.id === locked).map(s => ({
+        ...(manager && !s.main ? { hasMemberPassword: Boolean(raw[s.id]?.memberPasswordHash) } : {}),
         id: s.id, name: s.name, color: s.color, main: s.main,
         invasionLabel: s.invasionLabel, invasionColor: s.invasionColor, hideInvasionBosses: s.hideInvasionBosses
     }));
@@ -2023,7 +2043,7 @@ function serverListForClient(settings) {
 // Scoped dashboard data shared by the page props and /poll.
 function serverScopedData(req) {
     const settings = db.getSettings();
-    const server = Servers.resolve(req, settings);
+    const server = currentServer(req);
     return {
         server,
         name: server.name,
@@ -2033,22 +2053,46 @@ function serverScopedData(req) {
         hideInvasionBosses: server.hideInvasionBosses,
         invasionLabel: server.invasionLabel,
         invasionColor: server.invasionColor,
-        servers: serverListForClient(settings),
-        currentServer: server.id
+        servers: serverListForClient(settings, req),
+        currentServer: server.id,
+        canManageServers: isMainAdmin(req)
     };
 }
 
 // Per-server copies of the shared settings (announcement, Admin sounds, maintenance end time).
-// The maintenance end time belongs to the Admin tab, which is the same on every server.
+// Each server keeps its own copy (main: where it always was).
 function serverSettingOf(server, key) {
-    if (key === 'savedMaintenanceEndTime') return db.getSavedMaintenanceEndTime() || null;
+    if (server.main && key === 'savedMaintenanceEndTime') return db.getSavedMaintenanceEndTime() || null;
     return Servers.serverSetting(db.getSettings(), server.id, key) || null;
 }
 
 async function setServerSetting(server, key, value) {
-    if (key === 'savedMaintenanceEndTime') return db.setSavedMaintenanceEndTime(value);
+    if (server.main && key === 'savedMaintenanceEndTime') return db.setSavedMaintenanceEndTime(value);
     const update = Servers.serverSettingsUpdate(db.getSettings(), server.id, { [key]: value });
     if (update) await db.updateSettings(update);
+}
+
+// Live events of another server's bosses or events are not sent to this page.
+function liveEventFor(event, server) {
+    if (!event) return null;
+    const item = event.boss || event.event;
+    if (item && !Servers.inServer(item, server.id)) return null;
+    if (!item && event.bossId) {
+        const boss = db.getBoss(event.bossId);
+        if (boss && !Servers.inServer(boss, server.id)) return null;
+    }
+    return event;
+}
+
+// A password-locked session (game servers) may change only its own server's bosses and events.
+function guardServerItems(req, res, next) {
+    const locked = sessionServer(req);
+    if (!locked || ['GET', 'HEAD', 'OPTIONS'].includes(req.method)) return next();
+    const match = /^\/(bosses|events)\/(\d+)(\/|$)/.exec(req.path);
+    if (!match) return next();
+    const item = match[1] === 'bosses' ? db.getBoss(Number(match[2])) : (db.getAllEvents() || []).find(e => e.id === Number(match[2]));
+    if (item && !Servers.inServer(item, locked)) return res.status(403).json({ success: false, message: 'Not on your server' });
+    return next();
 }
 
 function isAuthenticated(req) {
@@ -2058,7 +2102,12 @@ function isAuthenticated(req) {
 function getSessionData(req) {
     const sess = req.cookies['boss_session'] || req.cookies['remember_web_59ba36addc2b2f9401580f014c7f58ea4e30989d'] || '';
     const data = readSession(sess);
-    return data ? { role: data.role, guestId: data.guestId || null, pfp: data.pfp || '' } : null;
+    return data ? { role: data.role, guestId: data.guestId || null, pfp: data.pfp || '', server: data.server || null } : null;
+}
+
+// The server a password-locked session belongs to (null: main-server login, may switch servers).
+function sessionServer(req) {
+    return getSessionData(req)?.server || null;
 }
 
 function getSessionRole(req) {
@@ -2066,9 +2115,10 @@ function getSessionRole(req) {
 }
 
 function requireSession(req, res, next) {
-    const role = getSessionRole(req);
+    const session = getSessionData(req);
+    const role = session?.role || null;
     if (role) {
-        req.user = { role };
+        req.user = { role, server: session.server || null };
         return next();
     }
     const requestPath = req.originalUrl || req.url || req.path || '';
@@ -2081,6 +2131,19 @@ function requireSession(req, res, next) {
 function requireAdmin(req, res, next) {
     if (getSessionRole(req) === 'admin') return next();
     return res.status(403).json({ success: false, message: 'Admin access required' });
+}
+
+// Admin work that is not tied to one server (servers and their passwords, Sheets, backups,
+// force reload, the midnight log). Every Admin session is a main-server login today; the check
+// stays so a server-locked session can never reach these routes.
+function isMainAdmin(req) {
+    const session = getSessionData(req);
+    return Boolean(session && session.role === 'admin' && !session.server);
+}
+
+function requireMainAdmin(req, res, next) {
+    if (isMainAdmin(req)) return next();
+    return res.status(403).json({ success: false, message: 'Main Admin access required' });
 }
 
 function requireSameOrigin(req, res, next) {
@@ -2126,12 +2189,12 @@ function getDashboardProps(req) {
         invasionLabel: scoped.invasionLabel,
         invasionColor: scoped.invasionColor,
         servers: scoped.servers,
-        currentServer: scoped.currentServer,
+        currentServer: scoped.currentServer, canManageServers: scoped.canManageServers,
         announcement: serverSettingOf(scoped.server, 'announcement'),
         sharedSounds: serverSettingOf(scoped.server, 'sharedSounds'),
         riftHookEnabled: settings.riftHookEnabled === true,
         appDownloadUrl: settings.appDownloadUrl || null,
-        resetTimeConfigs: ResetConfigs.configsForBosses(db.getResetConfigs(), scoped.bosses),
+        resetTimeConfigs: db.getResetConfigs(),
         savedMaintenanceEndTime: serverSettingOf(scoped.server, 'savedMaintenanceEndTime'),
         serverTime: Date.now(),
         dataRevision: db.getDataRevision()
@@ -2206,6 +2269,14 @@ app.post('/login', limitLogin, async (req, res) => {
     let errorMessage = null;
     let guestEntry = null;
 
+    // A server's own Member password (game servers): the session is locked to that server.
+    let serverLogin = null;
+    if (!cloudNotReady && !isAdminPass && !isMemberPass) {
+        for (const [serverId, entry] of Object.entries(Servers.rawServers(settings))) {
+            if (entry.memberPasswordHash && verifyPassword(pass, null, entry.memberPasswordHash)) { serverLogin = { role: 'member', server: serverId }; break; }
+        }
+    }
+
     const tempPasswords = cloudNotReady ? [] : (settings.temporaryPasswords || []);
     for (const t of tempPasswords) {
         if (verifyPassword(pass, t.password, t.passwordHash)) {
@@ -2231,6 +2302,8 @@ app.post('/login', limitLogin, async (req, res) => {
     } else if (isMemberPass) {
         // Member password always grants Member access even if Admin or Guest tab was accidentally tapped
         sessionRole = 'member';
+    } else if (serverLogin) {
+        sessionRole = serverLogin.role;
     } else if (guestEntry) {
         if (new Date(guestEntry.expiresAt).getTime() <= Date.now()) {
             errorMessage = 'รหัสผ่านชั่วคราวหมดอายุแล้ว (Guest Access Expired)';
@@ -2275,7 +2348,8 @@ app.post('/login', limitLogin, async (req, res) => {
         ? Math.max(60, Math.floor((new Date(guestEntry.expiresAt).getTime() - Date.now()) / 1000))
         : SESSION_MAX_AGE_SECONDS;
 
-    const sessionVal = createSession(sessionRole, maxAgeSeconds, { guestId: guestEntry?.id });
+    const sessionServerId = sessionRole === 'guest' ? (guestEntry?.server_id || null) : (serverLogin && sessionRole === serverLogin.role ? serverLogin.server : null);
+    const sessionVal = createSession(sessionRole, maxAgeSeconds, { guestId: sessionRole === 'guest' ? guestEntry?.id : undefined, server: sessionServerId });
     const secure = process.env.VERCEL || process.env.NODE_ENV === 'production' ? '; Secure' : '';
     res.setHeader('Set-Cookie', [
         `boss_session=${sessionVal}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSeconds}${secure}`,
@@ -2500,10 +2574,11 @@ app.post('/api/rift/opened', async (req, res) => {
 
 app.use(requireSession);
 app.use(requireSameOrigin);
+app.use(guardServerItems);
 
 // GET /api/report/log (Admin only) -> the last 30 days of midnight snapshots, read from
 // the "Invasion Log" tab through Apps Script. One request per click.
-app.get('/api/report/log', requireAdmin, async (req, res) => {
+app.get('/api/report/log', requireMainAdmin, async (req, res) => {
     res.set('Cache-Control', 'no-store');
     const result = await require('./google-sheets').readLog(db.getSettings());
     res.status(result.success ? 200 : 502).json(result);
@@ -2514,7 +2589,7 @@ app.get('/api/report/log', requireAdmin, async (req, res) => {
 // only names it), matches bosses by ID, and writes once through batchUpdateBosses (atomic,
 // revision bump, Sheets mirror). Bosses whose spawn has passed are caught up to their next
 // cycle in the same write, and the pre-spawn alert fields are cleared.
-app.post('/api/report/log/import', requireAdmin, async (req, res) => {
+app.post('/api/report/log/import', requireMainAdmin, async (req, res) => {
     if (process.env.VERCEL && !db.isCloudDataReady()) return res.status(503).json({ success: false, reason: 'not_ready' });
     const { date, loggedAt, server } = req.body || {};
     if (!date || !loggedAt || !server || server === bossReport.MAIN_SERVER) {
@@ -2600,7 +2675,7 @@ app.get('/poll', async (req, res) => {
         events: scoped.events,
         allEvents: scoped.allEvents,
         servers: scoped.servers,
-        currentServer: scoped.currentServer,
+        currentServer: scoped.currentServer, canManageServers: scoped.canManageServers,
         announcement: serverSettingOf(scoped.server, 'announcement'),
         sharedSounds: serverSettingOf(scoped.server, 'sharedSounds'),
         riftHookEnabled: settings.riftHookEnabled === true,
@@ -2609,11 +2684,11 @@ app.get('/poll', async (req, res) => {
         hideInvasionBosses: scoped.hideInvasionBosses,
         invasionLabel: scoped.invasionLabel,
         invasionColor: scoped.invasionColor,
-        resetTimeConfigs: ResetConfigs.configsForBosses(db.getResetConfigs(), scoped.bosses),
+        resetTimeConfigs: db.getResetConfigs(),
         savedMaintenanceEndTime: serverSettingOf(scoped.server, 'savedMaintenanceEndTime'),
         forceReloadAt: forceReloadAt,
-        liveEvent: db.getLiveEvent(),
-        recentLiveEvents: db.getRecentLiveEvents(),
+        liveEvent: liveEventFor(db.getLiveEvent(), currentServer(req)),
+        recentLiveEvents: (db.getRecentLiveEvents() || []).filter(ev => liveEventFor(ev, currentServer(req))),
         dataRevision: db.getDataRevision(),
         source: db.getActiveSource(),
         stale: false
@@ -2636,7 +2711,7 @@ app.get(['/download/app', '/download/BossTracker.exe', '/download/BossTracker.zi
 });
 
 // PUT /settings/app-download-url (Admin only)
-app.put('/settings/app-download-url', requireAdmin, async (req, res) => {
+app.put('/settings/app-download-url', requireMainAdmin, async (req, res) => {
     const { url } = req.body;
     await db.updateSettings({ appDownloadUrl: (url || '').trim() || null });
     res.json({ success: true, appDownloadUrl: db.getSettings().appDownloadUrl || null });
@@ -2646,8 +2721,8 @@ app.put('/settings/app-download-url', requireAdmin, async (req, res) => {
 app.get('/live-event', (req, res) => {
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.json({
-        liveEvent: db.getLiveEvent(),
-        recentLiveEvents: db.getRecentLiveEvents(),
+        liveEvent: liveEventFor(db.getLiveEvent(), currentServer(req)),
+        recentLiveEvents: (db.getRecentLiveEvents() || []).filter(ev => liveEventFor(ev, currentServer(req))),
         serverTime: Date.now(),
         dataRevision: db.getDataRevision(),
         source: db.getActiveSource(),
@@ -2812,20 +2887,6 @@ app.post('/bosses', requireAdmin, async (req, res) => {
     const chanceVal = chance_of_appearing !== undefined ? chance_of_appearing : (chanceOfAppearing || '100.00');
 
     const server = currentServer(req);
-    if (!isInvasionVal) {
-        // Normal bosses are one roster on every server (owner 2026-12-14): add a copy to each
-        // server; only the server being viewed gets the kill time entered in the form.
-        await db.createRosterBosses({
-            name,
-            location: location || '',
-            interval: intervalMinutes,
-            chance_of_appearing: String(chanceVal),
-            color: color ? String(color).trim() : null,
-            timesFor: (serverId) => serverId === server.id ? { last_kill_time: killTime, next_spawn: spawnTime } : {}
-        }, Servers.list(db.getSettings()).map(s => s.id));
-        return respondInertiaOrRedirect(req, res, '/');
-    }
-
     await db.createBoss({
         name,
         location: location || '',
@@ -2947,34 +3008,8 @@ app.put('/bosses/:id', requireAdmin, async (req, res) => {
     }
 
     await db.updateBoss(id, updates);
-    await syncRosterCopies(boss, updates);
     return respondInertiaOrRedirect(req, res, '/');
 });
-
-// Shared boss roster: a name, location, interval, chance or colour change on one server's copy
-// of a normal boss is made on every server's copy, in one multipath write. Each copy keeps its
-// own times; an interval change recalculates each copy's next spawn from its own kill time.
-async function syncRosterCopies(boss, updates) {
-    const key = Servers.rosterKey(boss);
-    if (!key) return;
-    const fields = {};
-    for (const field of Servers.ROSTER_FIELDS) {
-        if (updates[field] !== undefined) fields[field] = updates[field];
-    }
-    if (!Object.keys(fields).length) return;
-    await db.batchUpdateBosses(other => {
-        if (other.id === boss.id || Servers.rosterKey(other) !== key) return null;
-        const change = { ...fields };
-        if (fields.interval !== undefined && fields.interval !== other.interval && other.last_kill_time) {
-            const killMs = new Date(other.last_kill_time).getTime();
-            if (Number.isFinite(killMs)) {
-                change.next_spawn = new Date(killMs + fields.interval * 60000).toISOString();
-                clearPreSpawnAlert(change);
-            }
-        }
-        return change;
-    });
-}
 
 // PUT /bosses/:id/color -> Update boss font color specifically
 app.put('/bosses/:id/color', requireAdmin, async (req, res) => {
@@ -2983,7 +3018,6 @@ app.put('/bosses/:id/color', requireAdmin, async (req, res) => {
     if (!boss) return res.status(404).json({ success: false, message: 'Boss not found' });
     const color = req.body.color !== undefined ? (req.body.color ? String(req.body.color).trim() : null) : null;
     const updated = await db.updateBoss(id, { color });
-    await syncRosterCopies(boss, { color });
     if (req.headers['x-inertia']) return respondInertiaOrRedirect(req, res, '/');
     return res.json({ success: true, boss: updated });
 });
@@ -3017,7 +3051,7 @@ app.put('/settings/shared-sounds', requireAdmin, async (req, res) => {
 
 // PUT /settings/rift-hook -> { enabled: boolean } (Admin). Turns the PURPLE notification hook
 // (POST /api/rift/opened) on or off for everyone. Off by default; an unchanged value writes nothing.
-app.put('/settings/rift-hook', requireAdmin, async (req, res) => {
+app.put('/settings/rift-hook', requireMainAdmin, async (req, res) => {
     if (typeof req.body.enabled !== 'boolean') return res.status(400).json({ success: false, message: 'enabled must be true or false' });
     const current = db.getSettings().riftHookEnabled === true;
     if (current !== req.body.enabled) await db.updateSettings({ riftHookEnabled: req.body.enabled }); // one settings key
@@ -3044,11 +3078,7 @@ app.put('/bosses/:id/sound', requireAdmin, async (req, res) => {
 
 // DELETE /bosses/:id -> Delete boss
 app.delete('/bosses/:id', requireAdmin, async (req, res) => {
-    const boss = db.getBoss(Number(req.params.id));
-    const key = Servers.rosterKey(boss);
-    // A normal boss leaves every server at once (shared roster); others only their own server.
-    if (key) await db.deleteBossesWhere(b => Servers.rosterKey(b) === key);
-    else await db.deleteBoss(Number(req.params.id));
+    await db.deleteBoss(Number(req.params.id));
     return respondInertiaOrRedirect(req, res, '/');
 });
 
@@ -3083,11 +3113,43 @@ function readServerFields(body, current) {
     return { fields: out };
 }
 
-function serversReply(res, extra = {}) {
-    return res.json({ success: true, servers: serverListForClient(db.getSettings()), ...extra });
+function serversReply(req, res, extra = {}) {
+    return res.json({ success: true, servers: serverListForClient(db.getSettings(), req), ...extra });
 }
 
-app.post('/servers', requireAdmin, async (req, res) => {
+// Is this password already someone's login? Every login password must be different, because
+// the login page finds the role and the server from the password alone.
+function passwordInUse(pass, settings, except = {}) {
+    if (verifyPassword(pass, settings.adminPassword, settings.adminPasswordHash)) return true;
+    if (verifyPassword(pass, settings.memberPassword, settings.memberPasswordHash)) return true;
+    for (const [id, entry] of Object.entries(Servers.rawServers(settings))) {
+        for (const role of ['admin', 'member']) {
+            if (id === except.server && role === except.role) continue;
+            const hash = entry[`${role}PasswordHash`];
+            if (hash && verifyPassword(pass, null, hash)) return true;
+        }
+    }
+    for (const t of settings.temporaryPasswords || []) {
+        if (verifyPassword(pass, t.password, t.passwordHash)) return true;
+    }
+    return false;
+}
+
+// A server's own Member password (Admin only). Blank keeps the current one.
+function readServerPasswords(body, settings, serverId) {
+    const out = {};
+    for (const role of ['member']) {
+        const raw = body && body[`${role}Password`];
+        if (raw === undefined || raw === null || String(raw).trim() === '') continue;
+        const pass = String(raw).trim();
+        if (pass.length < 8) return { error: 'Passwords need at least 8 characters' };
+        if (passwordInUse(pass, settings, { server: serverId, role })) return { error: 'That password is already used for another login' };
+        out[`${role}PasswordHash`] = hashPassword(pass);
+    }
+    return { fields: out };
+}
+
+app.post('/servers', requireMainAdmin, async (req, res) => {
     const settings = db.getSettings();
     const all = Servers.rawServers(settings);
     if (Object.keys(all).length >= Servers.MAX_SERVERS) return res.status(400).json({ success: false, message: 'Too many servers' });
@@ -3095,24 +3157,31 @@ app.post('/servers', requireAdmin, async (req, res) => {
     if (parsed.error) return res.status(400).json({ success: false, message: parsed.error });
     if (!parsed.fields.name) return res.status(400).json({ success: false, message: 'Enter a server name' });
     const id = Servers.nextId(settings);
+    const passwords = readServerPasswords(req.body, settings, id);
+    if (passwords.error) return res.status(400).json({ success: false, message: passwords.error });
     const order = Object.keys(all).length + 1;
+    // Starts as a copy of the main server: its Admin sounds too (owner: "กอปมาทั้งหมด").
+    const copiedSettings = settings.sharedSounds ? { sharedSounds: settings.sharedSounds } : {};
     try {
-        await db.updateSettings({ servers: { ...all, [id]: { ...parsed.fields, hideInvasionBosses: false, order, created_at: new Date().toISOString() } } });
+        await db.updateSettings({ servers: { ...all, [id]: { ...parsed.fields, ...passwords.fields, ...copiedSettings, hideInvasionBosses: false, order, created_at: new Date().toISOString() } } });
     } catch (e) {
         return res.status(503).json({ success: false, message: 'Server is starting, try again' });
     }
-    // The new server starts with the shared normal-boss roster, all Unset (owner 2026-12-14).
+    // The new server starts as a copy of everything on the main server, all Unset; after that
+    // it is separate (owner 2026-12-14).
     const copied = await db.copyRosterToServer(id);
-    return serversReply(res, { id, copied });
+    return serversReply(req, res, { id, copied });
 });
 
-app.put('/servers/:id', requireAdmin, async (req, res) => {
+app.put('/servers/:id', requireMainAdmin, async (req, res) => {
     const settings = db.getSettings();
     const server = Servers.get(settings, req.params.id);
     if (!server) return res.status(404).json({ success: false, message: 'Server not found' });
     const parsed = readServerFields(req.body, server);
     if (parsed.error) return res.status(400).json({ success: false, message: parsed.error });
-    const f = parsed.fields;
+    const passwords = server.main ? { fields: {} } : readServerPasswords(req.body, settings, server.id);
+    if (passwords.error) return res.status(400).json({ success: false, message: passwords.error });
+    const f = { ...parsed.fields, ...passwords.fields };
     let update;
     if (server.main) {
         update = {};
@@ -3129,24 +3198,28 @@ app.put('/servers/:id', requireAdmin, async (req, res) => {
             return res.status(503).json({ success: false, message: 'Server is starting, try again' });
         }
     }
-    return serversReply(res, { id: server.id });
+    return serversReply(req, res, { id: server.id });
 });
 
 // Deleting a server also deletes its bosses and events (the browser confirms first).
-app.delete('/servers/:id', requireAdmin, async (req, res) => {
+app.delete('/servers/:id', requireMainAdmin, async (req, res) => {
     const settings = db.getSettings();
     const server = Servers.get(settings, req.params.id);
     if (!server) return res.status(404).json({ success: false, message: 'Server not found' });
     if (server.main) return res.status(400).json({ success: false, message: 'The main server cannot be deleted' });
     const all = { ...Servers.rawServers(settings) };
     delete all[server.id];
+    // Its guest passes go with it (its own passwords are in the deleted entry).
+    const guests = (settings.temporaryPasswords || []).filter(t => t.server_id !== server.id);
+    const update = { servers: all };
+    if (guests.length !== (settings.temporaryPasswords || []).length) update.temporaryPasswords = guests;
     try {
-        await db.updateSettings({ servers: all });
+        await db.updateSettings(update);
     } catch (e) {
         return res.status(503).json({ success: false, message: 'Server is starting, try again' });
     }
     const removed = await db.deleteServerData(server.id);
-    return serversReply(res, { removed });
+    return serversReply(req, res, { removed });
 });
 
 // PUT /settings/invasion-visibility
@@ -3208,13 +3281,14 @@ app.post('/bosses/apply-reset-boss-time', requireAdmin, async (req, res) => {
         if (!parsedTime) return res.status(400).json({ error: 'Invalid maintenance end time' });
         const { date: baseDate, timeLabel: savedTimeStr } = parsedTime;
 
-        // The Admin tab is the same on every server (owner 2026-12-14): maintenance is game-wide,
-        // so the reset applies to every server's bosses, each copy with its main boss's delay.
+        // Every server is separate (owner 2026-12-14, "แยกทั้งหมดตามพาส"): only this server's bosses.
         const savedConfigs = db.getResetConfigs();
-        const configsMap = configs == null ? savedConfigs : ResetConfigs.toAnchorConfigs(normalizeResetConfigs(configs), db.getBoss);
+        const configsMap = configs == null ? savedConfigs : normalizeResetConfigs(configs);
+        const server = currentServer(req);
 
         await db.batchUpdateBosses(boss => {
             if (RiftSchedule.isRift(boss)) return null; // rifts keep their own schedule
+            if (!Servers.inServer(boss, server.id)) return null;
             const conf = getResetConfig(configsMap, boss) || getResetConfig(savedConfigs, boss);
             if (conf) {
                 const offsetMinutes = (Number(conf.hours) || 0) * 60 + (Number(conf.minutes) || 0);
@@ -3242,7 +3316,7 @@ app.post('/bosses/apply-reset-boss-time', requireAdmin, async (req, res) => {
 // POST /bosses/save-reset-boss-config
 app.post('/bosses/save-reset-boss-config', requireAdmin, async (req, res) => {
     const { configs, resetTimeConfigs, maintenance_end_time } = req.body;
-    const configsMap = ResetConfigs.toAnchorConfigs(normalizeResetConfigs(configs != null ? configs : resetTimeConfigs), db.getBoss);
+    const configsMap = normalizeResetConfigs(configs != null ? configs : resetTimeConfigs);
 
     if (Object.keys(configsMap).length > 0) {
         await db.saveResetConfigs(configsMap);
@@ -3259,9 +3333,9 @@ app.post('/bosses/save-reset-boss-config', requireAdmin, async (req, res) => {
 
 // POST /bosses/post-maintenance-mode
 app.post('/bosses/post-maintenance-mode', requireAdmin, async (req, res) => {
-    // Admin tab: every server (owner 2026-12-14).
+    const server = currentServer(req);
     await db.batchUpdateBosses(b => {
-        if (b.next_spawn && !RiftSchedule.isRift(b)) {
+        if (b.next_spawn && !RiftSchedule.isRift(b) && Servers.inServer(b, server.id)) {
             return { post_maintenance: true };
         }
         return null;
@@ -3271,8 +3345,9 @@ app.post('/bosses/post-maintenance-mode', requireAdmin, async (req, res) => {
 
 // POST /bosses/cancel-maintenance-mode
 app.post('/bosses/cancel-maintenance-mode', requireAdmin, async (req, res) => {
+    const server = currentServer(req);
     await db.batchUpdateBosses(b => {
-        if (b.post_maintenance) {
+        if (b.post_maintenance && Servers.inServer(b, server.id)) {
             return { post_maintenance: false };
         }
         return null;
@@ -3283,8 +3358,9 @@ app.post('/bosses/cancel-maintenance-mode', requireAdmin, async (req, res) => {
 
 // POST /bosses/reset-maintenance-kill-times
 app.post('/bosses/reset-maintenance-kill-times', requireAdmin, async (req, res) => {
+    const server = currentServer(req);
     await db.batchUpdateBosses(b => {
-        if (b.post_maintenance) {
+        if (b.post_maintenance && Servers.inServer(b, server.id)) {
             return {
                 last_kill_time: null,
                 next_spawn: null,
@@ -3438,7 +3514,7 @@ app.post('/announcement/resend', requireAdmin, async (req, res) => {
     return respondInertiaOrRedirect(req, res, '/');
 });
 
-app.post('/force-reload', requireAdmin, (req, res) => {
+app.post('/force-reload', requireMainAdmin, (req, res) => {
     forceReloadAt = new Date().toISOString();
     if (req.headers.accept && req.headers.accept.includes('application/json') && !req.headers['x-inertia']) {
         return res.json({ ok: true, forceReloadAt });
@@ -3501,7 +3577,7 @@ app.get('/api/firebase-status', (req, res) => {
 });
 
 // Backup Download Endpoint (JSON file download)
-app.get('/api/v1/backup', requireAdmin, (req, res) => {
+app.get('/api/v1/backup', requireMainAdmin, (req, res) => {
     const store = db.getStore();
     const dateStr = new Date().toISOString().split('T')[0];
     res.setHeader('Content-Disposition', `attachment; filename="boss-tracker-backup-${APP_VERSION}-${dateStr}.json"`);

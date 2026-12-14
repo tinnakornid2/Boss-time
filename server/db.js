@@ -530,73 +530,22 @@ module.exports = {
         return removed;
     },
 
-    // Shared boss roster (server/servers.js rosterKey): add one boss to every server at once.
-    // `copies` is [{ server_id, ...timeFields }]; the main copy is the anchor whose ID the others
-    // keep as shared_id. New array positions are written in one multipath update.
-    async createRosterBosses(bossData, serverIds) {
-        const store = load();
-        let nextId = store.bosses.reduce((max, b) => Math.max(max, b.id || 0), 0) + 1;
-        const now = new Date().toISOString();
-        const make = (serverId, anchorId, times) => ({
-            id: nextId++,
-            name: bossData.name,
-            location: bossData.location || '',
-            interval: Number(bossData.interval) || 60,
-            is_invasion: false,
-            chance_of_appearing: bossData.chance_of_appearing || '100.00',
-            color: bossData.color || null,
-            last_kill_time: times.last_kill_time || null,
-            next_spawn: times.next_spawn || null,
-            auto_advanced: false,
-            post_maintenance: false,
-            pinned_alive: false,
-            pre_spawned: false,
-            pre_spawn_expires_at: null,
-            alerted_by: null,
-            ...(serverId && serverId !== 'main' ? { server_id: String(serverId) } : {}),
-            ...(anchorId ? { shared_id: anchorId } : {}),
-            created_at: now,
-            updated_at: now
-        });
-        const times = (serverId) => (bossData.timesFor && bossData.timesFor(serverId)) || {};
-        const created = [];
-        const changes = {};
-        const add = (boss) => {
-            store.bosses.push(boss);
-            changes[store.bosses.length - 1] = boss;
-            created.push(boss);
-        };
-        const anchor = bossData.anchorId ? null : make('main', null, times('main'));
-        if (anchor) add(anchor);
-        const anchorId = anchor ? anchor.id : Number(bossData.anchorId);
-        for (const serverId of serverIds) {
-            if (!serverId || serverId === 'main') continue;
-            add(make(serverId, anchorId, times(serverId)));
-        }
-        if (!created.length) return created;
-        save();
-        await firebase.syncBossUpdates(changes);
-        googleSheets.mirrorMutation('batch_update_bosses', { bosses: changes }, store.meta?.dataRevision, store.settings);
-        return created;
-    },
-
-    // A new server starts as a copy of the main server (owner 2026-12-14: "คัดลอกไปด้วยทั้งหมด"):
-    // - normal bosses: linked roster copies (shared_id), Unset;
-    // - invasion bosses: own copies, Unset; rift bosses: own copies of the schedule, without the
-    //   main server's Spawned mark; events: own copies. These are not linked to the main server.
-    // Bosses are written in one multipath update, events in one write.
+    // A new server starts as a full copy of the main server (owner 2026-12-14: "แยกทั้งหมด ตามพาส
+    // ... เวลาสร้างเซิฟ ไห้กอปมาทั้งหมดก่อน"): every boss (normal, invasion, rift), every event and
+    // each boss's maintenance delay. After that the server is separate: nothing is linked.
+    // Copies start Unset; a rift keeps its schedule without the main server's Spawned mark.
+    // Bosses are written in one multipath update, events and delays in one write each.
     async copyRosterToServer(serverId) {
         const id = String(serverId || '');
-        if (!id || id === 'main') return 0;
+        if (!id || id === 'main') return { bosses: 0, events: 0 };
         const store = load();
-        const has = new Set(store.bosses.filter(b => String(b.server_id || '') === id && b.shared_id).map(b => Number(b.shared_id)));
+        if (store.bosses.some(b => String(b.server_id || '') === id)) return { bosses: 0, events: 0 };
         let nextId = store.bosses.reduce((max, b) => Math.max(max, b.id || 0), 0) + 1;
         const now = new Date().toISOString();
         const changes = {};
-        const roster = store.bosses.filter(b => !b.server_id && !b.is_invasion && b.kind !== 'rift' && !has.has(Number(b.id)));
-        const firstCopy = !store.bosses.some(b => String(b.server_id || '') === id);
-        const ownCopies = firstCopy ? store.bosses.filter(b => !b.server_id && (b.is_invasion || b.kind === 'rift')) : [];
-        for (const src of ownCopies) {
+        const delays = {};
+        const configs = store.resetTimeConfigs || {};
+        for (const src of store.bosses.filter(b => !b.server_id)) {
             const copy = {
                 ...src,
                 id: nextId++,
@@ -609,7 +558,7 @@ module.exports = {
                 pre_spawn_expires_at: null,
                 alerted_by: null,
                 server_id: id,
-                copied_from: Number(src.id), // shares main's maintenance delay (reset-time-configs.js)
+                copied_from: Number(src.id),
                 created_at: now,
                 updated_at: now
             };
@@ -621,9 +570,11 @@ module.exports = {
             }
             store.bosses.push(copy);
             changes[store.bosses.length - 1] = copy;
+            const delay = configs[`boss_${src.id}`] || configs[src.name];
+            if (delay) delays[`boss_${copy.id}`] = { ...delay };
         }
         let eventsCopied = 0;
-        if (firstCopy && !(store.allEvents || []).some(e => String(e.server_id || '') === id)) {
+        if (!(store.allEvents || []).some(e => String(e.server_id || '') === id)) {
             if (!store.allEvents) store.allEvents = [];
             let nextEventId = store.allEvents.reduce((max, e) => Math.max(max, e.id || 0), 0) + 1;
             for (const src of store.allEvents.filter(e => !e.server_id)) {
@@ -632,31 +583,6 @@ module.exports = {
                 store.allEvents.push(copy);
                 eventsCopied++;
             }
-        }
-        for (const src of roster) {
-            const copy = {
-                id: nextId++,
-                name: src.name,
-                location: src.location || '',
-                interval: Number(src.interval) || 60,
-                is_invasion: false,
-                chance_of_appearing: src.chance_of_appearing || '100.00',
-                color: src.color || null,
-                last_kill_time: null,
-                next_spawn: null,
-                auto_advanced: false,
-                post_maintenance: false,
-                pinned_alive: false,
-                pre_spawned: false,
-                pre_spawn_expires_at: null,
-                alerted_by: null,
-                server_id: id,
-                shared_id: Number(src.id),
-                created_at: now,
-                updated_at: now
-            };
-            store.bosses.push(copy);
-            changes[store.bosses.length - 1] = copy;
         }
         const bossesCopied = Object.keys(changes).length;
         if (!bossesCopied && !eventsCopied) return { bosses: 0, events: 0 };
@@ -669,20 +595,8 @@ module.exports = {
             await firebase.syncAllEvents(store.allEvents);
             googleSheets.mirrorMutation('update_events', { events: store.allEvents }, store.meta?.dataRevision, store.settings);
         }
+        if (Object.keys(delays).length) await this.saveResetConfigs(delays);
         return { bosses: bossesCopied, events: eventsCopied };
-    },
-
-    // Delete several bosses (a roster boss on every server) with one full-array write.
-    async deleteBossesWhere(predicate) {
-        const store = load();
-        const keep = (store.bosses || []).filter(b => !predicate(b));
-        const removed = store.bosses.length - keep.length;
-        if (!removed) return 0;
-        store.bosses = keep;
-        save();
-        await firebase.syncAllBosses(store.bosses);
-        googleSheets.mirrorMutation('sync_full', { store }, store.meta?.dataRevision, store.settings);
-        return removed;
     },
 
     async batchUpdateBosses(updaterFn) {
@@ -925,7 +839,7 @@ module.exports = {
         }));
     },
 
-    async createTemporaryPassword({ label, password, durationHours = 24, expiresAt = null }) {
+    async createTemporaryPassword({ label, password, durationHours = 24, expiresAt = null, serverId = null }) {
         const store = load();
         const crypto = require('crypto');
         if (!store.settings) store.settings = {};
@@ -953,7 +867,9 @@ module.exports = {
             expiresAt: expiryDate.toISOString(),
             usedCount: 0,
             lastUsedAt: null,
-            active: true
+            active: true,
+            // Game servers: a guest pass made by a server's Admin opens only that server.
+            ...(serverId && serverId !== 'main' ? { server_id: String(serverId) } : {})
         };
 
         store.settings.temporaryPasswords.push(newEntry);

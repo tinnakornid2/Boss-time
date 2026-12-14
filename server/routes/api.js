@@ -4,7 +4,9 @@ const db = require('../db');
 
 // /api/v1/time-bosses
 router.get('/time-bosses', (req, res) => {
-    const bosses = db.getBosses();
+    // Game servers: a password-locked session sees only its server (others: the main server).
+    const serverId = (req.user && req.user.server) || 'main';
+    const bosses = db.getBosses().filter(b => (b.server_id && b.server_id !== 'main' ? String(b.server_id) : 'main') === serverId);
     const now = Date.now();
 
     const formatted = bosses.map(b => {

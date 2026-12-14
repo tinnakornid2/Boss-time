@@ -138,14 +138,14 @@
     }
 
     // ---------- Data ----------
-    const state = { servers: [], current: window.__trackerServer, isAdmin: false };
+    const state = { servers: [], current: window.__trackerServer, isAdmin: false, canManage: false };
 
     function lang() {
         try { return localStorage.getItem('tracker_lang') === 'th' ? 'th' : 'en'; } catch (_) { return 'en'; }
     }
     const TEXT = {
-        en: { manage: 'Servers', title: 'Game servers', add: 'Add server', name: 'Server name', color: 'Colour', invLabel: 'Invasion label', invColor: 'Invasion colour', save: 'Save', del: 'Delete', close: 'Close', mainNote: 'Main server (cannot be deleted)', confirmDel: 'Delete server "{name}" and all its bosses and events? This cannot be undone.', needName: 'Enter a server name', failed: 'Could not save. Try again.' },
-        th: { manage: 'เซิร์ฟเวอร์', title: 'เซิร์ฟเวอร์เกม', add: 'เพิ่มเซิร์ฟเวอร์', name: 'ชื่อเซิร์ฟ', color: 'สี', invLabel: 'ป้ายอินเว', invColor: 'สีอินเว', save: 'บันทึก', del: 'ลบ', close: 'ปิด', mainNote: 'เซิร์ฟหลัก (ลบไม่ได้)', confirmDel: 'ลบเซิร์ฟ "{name}" พร้อมบอสและกิจกรรมทั้งหมดของเซิร์ฟนี้? ย้อนกลับไม่ได้', needName: 'ใส่ชื่อเซิร์ฟ', failed: 'บันทึกไม่สำเร็จ ลองใหม่' }
+        en: { manage: 'Servers', title: 'Game servers', add: 'Add server', name: 'Server name', color: 'Colour', invLabel: 'Invasion label', invColor: 'Invasion colour', save: 'Save', del: 'Delete', close: 'Close', mainNote: 'Main server (cannot be deleted)', confirmDel: 'Delete server "{name}" and all its bosses and events? This cannot be undone.', needName: 'Enter a server name', failed: 'Could not save. Try again.', adminPass: 'Admin password', memberPass: 'Member password', passSet: 'set · blank = keep', passNone: 'not set', passNote: 'Admin sees every server. A server\'s Member password opens only that server. Every password must be different, at least 8 characters.', copyNote: 'A new server starts as a copy of everything on the main server (bosses, invasion, rift, events, maintenance delays), all Unset. After that each server is separate.' },
+        th: { manage: 'เซิร์ฟเวอร์', title: 'เซิร์ฟเวอร์เกม', add: 'เพิ่มเซิร์ฟเวอร์', name: 'ชื่อเซิร์ฟ', color: 'สี', invLabel: 'ป้ายอินเว', invColor: 'สีอินเว', save: 'บันทึก', del: 'ลบ', close: 'ปิด', mainNote: 'เซิร์ฟหลัก (ลบไม่ได้)', confirmDel: 'ลบเซิร์ฟ "{name}" พร้อมบอสและกิจกรรมทั้งหมดของเซิร์ฟนี้? ย้อนกลับไม่ได้', needName: 'ใส่ชื่อเซิร์ฟ', failed: 'บันทึกไม่สำเร็จ ลองใหม่', adminPass: 'รหัส Admin', memberPass: 'รหัส Member', passSet: 'ตั้งแล้ว · เว้นว่าง = ใช้รหัสเดิม', passNone: 'ยังไม่ได้ตั้ง', passNote: 'Admin เห็นทุกเซิร์ฟ รหัส Member ของเซิร์ฟไหน เข้าได้เฉพาะเซิร์ฟนั้น ทุกรหัสต้องไม่ซ้ำกัน อย่างน้อย 8 ตัวอักษร', copyNote: 'เซิร์ฟใหม่จะคัดลอกทุกอย่างจากเซิร์ฟหลัก (บอส อินเว บอสริฟ กิจกรรม ค่าดีเลย์ปิดปรับปรุง) โดยยังไม่ลงเวลา หลังจากนั้นแต่ละเซิร์ฟแยกกันทั้งหมด' }
     };
     const tr = (key, vars) => String(TEXT[lang()][key] || TEXT.en[key] || key).replace(/\{(\w+)\}/g, (_, k) => (vars && vars[k] !== undefined ? vars[k] : ''));
 
@@ -168,6 +168,7 @@
         try {
             const page = JSON.parse(root.getAttribute('data-page') || '{}');
             state.isAdmin = page?.props?.auth?.user?.role === 'admin';
+            state.canManage = Boolean(page?.props?.canManageServers);
             readServers(page.props || {});
         } catch (_) {}
     }
@@ -197,7 +198,8 @@
         const shell = document.querySelector('.browser-shell');
         if (!shell) return;
         let bar = document.getElementById('server-switcher-bar');
-        const show = state.servers.length > 1 || state.isAdmin;
+        // A login with a server's own password gets only its server: no bar at all.
+        const show = state.servers.length > 1 || state.canManage;
         document.documentElement.classList.toggle('has-server-bar', show);
         if (!show) { if (bar) bar.remove(); return; }
         if (!bar) {
@@ -217,7 +219,7 @@
             }, [el('span', { class: 'ssb-dot', style: `background:${server.color}` }), server.name]));
         }
         bar.appendChild(list);
-        if (state.isAdmin) {
+        if (state.canManage) {
             bar.appendChild(el('button', { type: 'button', class: 'ssb-btn ssb-manage', title: tr('manage'), onclick: openManager }, ['⚙ ', tr('manage')]));
         }
     }
@@ -242,6 +244,9 @@
         const invLabel = el('input', { type: 'text', maxlength: '12', value: server ? server.invasionLabel : 'L3', placeholder: tr('invLabel'), title: tr('invLabel'), class: 'ssm-input ssm-short' });
         const invColor = el('input', { type: 'color', value: server ? server.invasionColor : '#facc15', title: tr('invColor'), class: 'ssm-color' });
         const error = el('div', { class: 'ssm-error' });
+        const withPasswords = !server || !server.main;
+        const passField = (key, has) => el('input', { type: 'password', autocomplete: 'new-password', minlength: '8', class: 'ssm-input', placeholder: `${tr(key)} (${has ? tr('passSet') : tr('passNone')})`, title: tr(key) });
+        const memberPass = withPasswords ? passField('memberPass', server && server.hasMemberPassword) : null;
         const save = el('button', { type: 'button', class: 'ssb-btn' }, [server ? tr('save') : tr('add')]);
         save.addEventListener('click', async () => {
             error.textContent = '';
@@ -249,6 +254,7 @@
             save.disabled = true;
             try {
                 const body = { name: name.value, color: color.value, invasionLabel: invLabel.value, invasionColor: invColor.value };
+                if (memberPass && memberPass.value.trim()) body.memberPassword = memberPass.value;
                 if (server) await call('PUT', `/servers/${encodeURIComponent(server.id)}`, body);
                 else await call('POST', '/servers', body);
                 fillManager();
@@ -277,6 +283,7 @@
         }
         return el('div', { class: 'ssm-row' }, [
             el('div', { class: 'ssm-fields' }, [color, name, invColor, invLabel, ...actions]),
+            withPasswords ? el('div', { class: 'ssm-fields ssm-pass' }, [memberPass]) : null,
             server && server.main ? el('div', { class: 'ssm-note' }, [tr('mainNote')]) : null,
             error
         ]);
@@ -287,8 +294,10 @@
         if (!body) return;
         body.replaceChildren();
         body.appendChild(el('div', { class: 'ssm-head' }, [`${tr('color')} · ${tr('name')} · ${tr('invColor')} · ${tr('invLabel')}`]));
+        body.appendChild(el('div', { class: 'ssm-note' }, [tr('passNote')]));
         for (const server of state.servers) body.appendChild(serverRow(server));
         body.appendChild(el('div', { class: 'ssm-add-title' }, [`+ ${tr('add')}`]));
+        body.appendChild(el('div', { class: 'ssm-note' }, [tr('copyNote')]));
         body.appendChild(serverRow(null));
     }
 
@@ -335,7 +344,8 @@ html.has-server-bar:not(.page-analytics):not(.page-login):not(.page-download) .b
 .ssm-del{color:#f87171}
 .ssm-note{color:#71717a;font-size:11px;margin-top:4px}
 .ssm-error{color:#f87171;font-size:12px;margin-top:4px}
-.ssm-add-title{margin-top:10px;font-weight:700;color:#a1a1aa}`;
+.ssm-add-title{margin-top:10px;font-weight:700;color:#a1a1aa}
+.ssm-pass{margin-top:6px}`;
 
     function start() {
         if (!document.getElementById('server-switcher-style')) {

@@ -218,6 +218,11 @@ function collectItems({ bosses = [], events = [], hideInvasion = false, invasion
     return items;
 }
 
+// A device logged in with a server's own password follows only that server (game servers).
+function lockPrefs(prefs, session) {
+    return session && session.server ? { ...prefs, servers: [String(session.server)] } : prefs;
+}
+
 function followsServer(prefs, serverId) {
     if (!serverId) return true;
     const list = Array.isArray(prefs.servers) ? prefs.servers : DEFAULT_PREFS.servers;
@@ -396,10 +401,11 @@ async function upsertSubscription(session, rawSubscription, rawPrefs, userAgent)
     const now = new Date().toISOString();
     const record = {
         ...sub,
-        prefs: normalizePrefs(rawPrefs, existing?.prefs || DEFAULT_PREFS),
+        prefs: lockPrefs(normalizePrefs(rawPrefs, existing?.prefs || DEFAULT_PREFS), session),
         role: session.role,
         guestId: session.guestId || null,
         pfp: session.pfp || '',
+        server: session.server || null,
         platform: platformLabel(userAgent),
         createdAt: existing?.createdAt || now,
         updatedAt: now
@@ -413,8 +419,8 @@ async function updatePrefs(session, endpoint, rawPrefs) {
     const id = subscriptionId(endpoint || '');
     const existing = subscriptions.get(id);
     if (!existing) return { ok: false, status: 404, message: 'Subscription not found' };
-    const prefs = normalizePrefs(rawPrefs, existing.prefs);
-    const sameSession = existing.role === session.role && existing.guestId === (session.guestId || null) && existing.pfp === (session.pfp || '');
+    const prefs = lockPrefs(normalizePrefs(rawPrefs, existing.prefs), session);
+    const sameSession = existing.role === session.role && existing.guestId === (session.guestId || null) && existing.pfp === (session.pfp || '') && (existing.server || null) === (session.server || null);
     if (sameSession && JSON.stringify(prefs) === JSON.stringify(existing.prefs)) {
         return { ok: true, id, prefs, unchanged: true };
     }
@@ -424,6 +430,7 @@ async function updatePrefs(session, endpoint, rawPrefs) {
         role: session.role,
         guestId: session.guestId || null,
         pfp: session.pfp || '',
+        server: session.server || null,
         updatedAt: new Date().toISOString()
     };
     await persist(id, record);
@@ -448,7 +455,7 @@ async function removeSubscription(endpoint) {
 // with changes (same rule that ends dashboard sessions).
 function isRecordAuthorized(record) {
     if (!record || !['admin', 'member', 'guest'].includes(record.role)) return false;
-    const current = getPasswordFingerprint(record.role, record.guestId || null);
+    const current = getPasswordFingerprint(record.role, record.guestId || null, record.server || null);
     return Boolean(current) && current === record.pfp;
 }
 

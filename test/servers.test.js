@@ -61,7 +61,7 @@ test('a request picks its server by header, then ?server=, then the cookie; unkn
 
 // ---------- routes ----------
 
-test('Admin adds a server; normal bosses are shared, invasion, events and settings are per server', async () => {
+test('Admin adds a server: a full copy of main, then every boss, event and setting is separate', async () => {
     await withServer(async (base) => {
         assert.equal((await send(base, 'POST', '/servers', 'member', { name: 'X' })).status, 403, 'members cannot add servers');
         const mainBefore = await poll(base);
@@ -78,8 +78,7 @@ test('Admin adds a server; normal bosses are shared, invasion, events and settin
         assert.equal(other.bosses.filter(b => b.is_invasion).length, mainBefore.bosses.filter(b => b.is_invasion).length);
         assert.equal((other.allEvents || []).length, mainEvents, 'events copied');
         assert.ok(other.bosses.filter(b => b.kind !== 'rift').every(b => !b.last_kill_time), 'copies start Unset');
-        const mainInvCopy = db.getBosses().find(b => b.server_id === id && b.is_invasion);
-        if (mainInvCopy) assert.equal(mainInvCopy.shared_id, undefined, 'invasion copies are not linked to main');
+        assert.ok(db.getBosses().filter(b => b.server_id === id).every(b => b.shared_id === undefined), 'copies are not linked to main');
 
         // Admin on the Eloni 2 page adds a normal boss, an invasion boss and an event.
         const h = { 'x-tracker-server': id };
@@ -91,10 +90,8 @@ test('Admin adds a server; normal bosses are shared, invasion, events and settin
         other = await poll(base, id);
         const main = await poll(base);
         const srvVal = other.bosses.find(b => b.name === 'Srv2 Valefar');
-        const mainVal = main.bosses.find(b => b.name === 'Srv2 Valefar');
-        assert.ok(srvVal && mainVal, 'a normal boss is added to every server');
-        assert.ok(srvVal.next_spawn, 'the server it was added on keeps the kill time');
-        assert.equal(mainVal.next_spawn, null, 'other servers start Unset');
+        assert.ok(srvVal && srvVal.next_spawn, 'the boss is added on its server with its kill time');
+        assert.ok(!main.bosses.some(b => b.name === 'Srv2 Valefar'), 'a normal boss stays on its server too');
         assert.ok(other.bosses.some(b => b.name === 'Srv2 Medusa'));
         assert.ok(!main.bosses.some(b => b.name === 'Srv2 Medusa'), 'invasion bosses stay on their server');
         assert.ok(other.allEvents.some(e => e.name === 'Srv2 Siege'));
@@ -102,18 +99,13 @@ test('Admin adds a server; normal bosses are shared, invasion, events and settin
         assert.equal(other.invasionLabel, 'K1');
         assert.equal(other.invasionColor, '#ec4899');
 
-        // Rename and recolour on the main page: every server's copy follows, times do not.
-        await send(base, 'PUT', `/bosses/${mainVal.id}`, 'admin', { name: 'Shared Valefar', location: 'Cave', interval: '01:00', color: '#ef4444' });
-        const renamed = db.getBoss(srvVal.id);
-        assert.equal(renamed.name, 'Shared Valefar');
-        assert.equal(renamed.location, 'Cave');
-        assert.equal(renamed.color, '#ef4444');
-        assert.equal(renamed.next_spawn, srvVal.next_spawn, 'times stay per server');
-        await send(base, 'PUT', `/bosses/${srvVal.id}/color`, 'admin', { color: '#22c55e' }, h);
-        assert.equal(db.getBoss(mainVal.id).color, '#22c55e', 'a colour set on any server applies everywhere');
-        // A kill time stays on its own server.
-        await send(base, 'PUT', `/bosses/${mainVal.id}`, 'admin', { last_kill_time: new Date().toISOString() });
-        assert.equal(db.getBoss(srvVal.id).next_spawn, srvVal.next_spawn);
+        // Renaming a copied boss on Eloni 2 leaves the main boss alone.
+        const copied = db.getBosses().find(b => b.server_id === id && b.copied_from && !b.is_invasion && b.kind !== 'rift');
+        const source = db.getBoss(copied.copied_from);
+        await send(base, 'PUT', `/bosses/${copied.id}`, 'admin', { name: 'Only On 2', location: 'Cave', interval: '01:00', color: '#ef4444' }, h);
+        assert.equal(db.getBoss(copied.id).name, 'Only On 2');
+        assert.equal(db.getBoss(source.id).name, source.name, 'main boss unchanged');
+        assert.equal(db.getBoss(source.id).color, source.color);
 
         // Hiding invasion on Eloni 2 does not hide it on the main server.
         const mainHidden = db.getSettings().hideInvasionBosses;
@@ -132,10 +124,10 @@ test('Admin adds a server; normal bosses are shared, invasion, events and settin
         assert.equal(db.getBoss(srv2Inv.id).next_spawn, null);
         if (mainInv) assert.equal(db.getBoss(mainInv.id).next_spawn, mainInv.next_spawn, 'main invasion kept');
 
-        // Deleting a normal boss on one server removes it from every server.
-        await send(base, 'DELETE', `/bosses/${srvVal.id}`, 'admin', undefined, h);
-        assert.equal(db.getBoss(srvVal.id), undefined);
-        assert.equal(db.getBoss(mainVal.id), undefined);
+        // Deleting a boss on one server leaves the main copy.
+        await send(base, 'DELETE', `/bosses/${copied.id}`, 'admin', undefined, h);
+        assert.equal(db.getBoss(copied.id), undefined);
+        assert.ok(db.getBoss(source.id), 'main boss kept');
 
         // Deleting the server removes its bosses and events; main data stays.
         assert.equal((await send(base, 'DELETE', '/servers/main', 'admin')).status, 400);
@@ -210,7 +202,7 @@ test('the dashboard loads the server switcher before the dashboard bundle and li
 
 // ---------- every shared setting is per server (owner 2026-12-14: "แยกทั้งหมด") ----------
 
-test('announcement and Admin sounds are per server; the Admin-tab maintenance time is shared', async () => {
+test('announcement, Admin sounds and the maintenance time are per server', async () => {
     await withServer(async (base) => {
         const { id } = await (await send(base, 'POST', '/servers', 'admin', { name: 'Eloni 3' })).json();
         const h = { 'x-tracker-server': id };
@@ -224,7 +216,7 @@ test('announcement and Admin sounds are per server; the Admin-tab maintenance ti
         assert.equal(other.announcement.message, 'Siege tonight on 3');
         assert.equal(other.sharedSounds.announcement, 'bell');
         assert.equal(other.savedMaintenanceEndTime, '09:30');
-        assert.equal((await poll(base)).savedMaintenanceEndTime, '09:30', 'Admin tab: same on every server');
+        assert.notEqual((await poll(base)).savedMaintenanceEndTime, '09:30', 'main maintenance time unchanged');
 
         const main = await poll(base);
         assert.deepEqual(main.announcement, mainBefore.announcement, 'main announcement unchanged');
@@ -266,32 +258,85 @@ test('a new server copies rift bosses with their schedule but not the Spawned ma
     });
 });
 
-test('Admin-tab maintenance applies to every server, each copy with its main boss delay', async () => {
+test('maintenance delays are copied to a new server, then each server resets only its own bosses', async () => {
     await withServer(async (base) => {
-        const { id } = await (await send(base, 'POST', '/servers', 'admin', { name: 'Maint' })).json();
         const mainBoss = db.getBosses().find(b => !b.server_id && !b.is_invasion && b.kind !== 'rift');
-        const copy = db.getBosses().find(b => b.server_id === id && b.shared_id === mainBoss.id);
-        const mainInv = db.getBosses().find(b => !b.server_id && b.is_invasion);
-        const invCopy = mainInv && db.getBosses().find(b => b.server_id === id && b.copied_from === mainInv.id);
+        await db.saveResetConfigs({ [`boss_${mainBoss.id}`]: { hours: 1, minutes: 30 } });
+        const { id } = await (await send(base, 'POST', '/servers', 'admin', { name: 'Maint' })).json();
+        const copy = db.getBosses().find(b => b.server_id === id && b.copied_from === mainBoss.id);
         assert.ok(copy);
-        if (mainInv) assert.ok(invCopy, 'invasion copies remember their main boss');
+        assert.deepEqual(db.getResetConfigs()[`boss_${copy.id}`], { hours: 1, minutes: 30 }, 'delay copied');
 
-        // Admin saves a delay on the Maint page; it is stored for the main boss and shown on both pages.
+        // A delay changed on Maint stays on Maint.
         await send(base, 'POST', '/bosses/save-reset-boss-config', 'admin', { configs: [{ boss_id: copy.id, delay_hours: 2, delay_minutes: 15 }] }, { 'x-tracker-server': id });
-        assert.deepEqual(db.getResetConfigs()[`boss_${mainBoss.id}`], { hours: 2, minutes: 15 });
-        assert.deepEqual((await poll(base, id)).resetTimeConfigs[`boss_${copy.id}`], { hours: 2, minutes: 15 });
-        assert.deepEqual((await poll(base)).resetTimeConfigs[`boss_${mainBoss.id}`], { hours: 2, minutes: 15 });
+        assert.deepEqual(db.getResetConfigs()[`boss_${copy.id}`], { hours: 2, minutes: 15 });
+        assert.deepEqual(db.getResetConfigs()[`boss_${mainBoss.id}`], { hours: 1, minutes: 30 });
 
-        // Applying from the main page resets both servers.
-        await send(base, 'POST', '/bosses/apply-reset-boss-time', 'admin', { maintenance_end_time: '10:00' });
-        const a = db.getBoss(mainBoss.id);
-        const b = db.getBoss(copy.id);
-        assert.ok(a.next_spawn && a.post_maintenance);
-        assert.equal(b.next_spawn, a.next_spawn, 'same delay, same spawn on every server');
-        assert.equal(b.post_maintenance, true);
+        // Applying maintenance on Maint resets only Maint's bosses.
+        const mainSpawn = db.getBoss(mainBoss.id).next_spawn;
+        const mainMaint = Boolean(db.getBoss(mainBoss.id).post_maintenance);
+        await send(base, 'POST', '/bosses/apply-reset-boss-time', 'admin', { maintenance_end_time: '10:00' }, { 'x-tracker-server': id });
+        assert.ok(db.getBoss(copy.id).post_maintenance);
+        assert.equal(db.getBoss(mainBoss.id).next_spawn, mainSpawn, 'main untouched');
+        assert.equal(Boolean(db.getBoss(mainBoss.id).post_maintenance), mainMaint);
         await send(base, 'POST', '/bosses/cancel-maintenance-mode', 'admin', {}, { 'x-tracker-server': id });
-        assert.equal(db.getBoss(mainBoss.id).post_maintenance, false, 'cancel from any page applies everywhere');
+        assert.equal(db.getBoss(copy.id).post_maintenance, false);
         await send(base, 'DELETE', `/servers/${id}`, 'admin');
+    });
+});
+
+test('a server Member password opens only that server; Admin keeps the server bar', async () => {
+    await withServer(async (base) => {
+        const { id } = await (await send(base, 'POST', '/servers', 'admin', { name: 'Locked', memberPassword: 'srv-member-pass-1' })).json();
+        const other = await (await send(base, 'POST', '/servers', 'admin', { name: 'Other' })).json();
+        assert.equal((await send(base, 'PUT', `/servers/${other.id}`, 'admin', { name: 'Other', memberPassword: 'srv-member-pass-1' })).status, 400, 'passwords must be unique');
+        assert.equal((await send(base, 'PUT', `/servers/${other.id}`, 'admin', { name: 'Other', memberPassword: 'short' })).status, 400);
+        const listed = (await (await send(base, 'GET', '/poll', 'admin')).json()).servers;
+        assert.equal(listed.find(s => s.id === id).hasMemberPassword, true);
+        assert.ok(listed.length >= 3, 'Admin sees every server');
+
+        const login = await fetch(`${base}/login`, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'srv-member-pass-1' }) });
+        assert.equal(login.status, 303);
+        const sessionCookie = login.headers.get('set-cookie').match(/boss_session=[^;]+/)[0];
+        const get = (url, headers = {}) => fetch(`${base}${url}`, { headers: { Cookie: sessionCookie, Accept: 'application/json', ...headers } });
+
+        // Asking for main or another server still answers with the locked server.
+        for (const headers of [{}, { 'x-tracker-server': 'main' }, { 'x-tracker-server': other.id }]) {
+            const data = await (await get('/poll', headers)).json();
+            assert.equal(data.currentServer, id);
+            assert.deepEqual(data.servers.map(s => s.id), [id], 'no other servers listed');
+            assert.equal(data.canManageServers, false);
+            assert.ok(data.bosses.every(b => b.server_id === id));
+        }
+        // Member is still view-only.
+        const boss = db.getBosses().find(b => b.server_id === id);
+        const put = await fetch(`${base}/bosses/${boss.id}`, { method: 'PUT', headers: { Cookie: sessionCookie, 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ name: 'x' }) });
+        assert.equal(put.status, 403);
+
+        // A new password ends the old session; deleting the server too.
+        await send(base, 'PUT', `/servers/${id}`, 'admin', { name: 'Locked', memberPassword: 'srv-member-pass-2' });
+        assert.equal((await get('/poll')).status, 401);
+        await send(base, 'DELETE', `/servers/${id}`, 'admin');
+        await send(base, 'DELETE', `/servers/${other.id}`, 'admin');
+    });
+});
+
+test('guest passes belong to the server being viewed', async () => {
+    await withServer(async (base) => {
+        const { id } = await (await send(base, 'POST', '/servers', 'admin', { name: 'Guests' })).json();
+        const h = { 'x-tracker-server': id };
+        const made = await (await send(base, 'POST', '/api/settings/guest-passwords', 'admin', { label: 'g', password: 'guest-pass-srv', durationHours: 1 }, h)).json();
+        assert.equal(made.password.server_id, id);
+        const onServer = await (await send(base, 'GET', '/api/settings/guest-passwords', 'admin', undefined, h)).json();
+        assert.ok(onServer.passwords.some(p => p.id === made.password.id));
+        const onMain = await (await send(base, 'GET', '/api/settings/guest-passwords', 'admin')).json();
+        assert.ok(!onMain.passwords.some(p => p.id === made.password.id));
+        const login = await fetch(`${base}/login`, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'guest-pass-srv' }) });
+        const sessionCookie = login.headers.get('set-cookie').match(/boss_session=[^;]+/)[0];
+        const data = await (await fetch(`${base}/poll`, { headers: { Cookie: sessionCookie } })).json();
+        assert.equal(data.currentServer, id);
+        await send(base, 'DELETE', `/servers/${id}`, 'admin');
+        assert.ok(!db.getTemporaryPasswords().some(p => p.id === made.password.id), 'deleting a server removes its guest passes');
     });
 });
 
