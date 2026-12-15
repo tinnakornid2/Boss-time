@@ -272,6 +272,23 @@ function calculateNextEventSpawn(event, now = new Date()) {
     return null;
 }
 
+// Adds the main server's events that this server does not have yet (same name, time and days = the
+// same event). The server's own events are never changed. Returns how many were added.
+function addMissingEventCopies(store, serverId) {
+    const key = e => JSON.stringify([String(e.name || '').trim().toLowerCase(), e.event_time || '', [...(e.occurs_on || [])].map(d => String(d).toLowerCase()).sort()]);
+    const all = store.allEvents || (store.allEvents = []);
+    const have = new Set(all.filter(e => String(e.server_id || '') === serverId).map(key));
+    const missing = all.filter(e => !e.server_id && !have.has(key(e)));
+    let nextId = all.reduce((max, e) => Math.max(max, e.id || 0), 0) + 1;
+    const now = new Date();
+    for (const src of missing) {
+        const copy = { ...src, id: nextId++, server_id: serverId, done_on: null, pinned_alive: false, pre_spawned: false, post_maintenance: false, created_at: now.toISOString(), updated_at: now.toISOString() };
+        copy.next_spawn = calculateNextEventSpawn(copy, now);
+        all.push(copy);
+    }
+    return missing.length;
+}
+
 module.exports = {
     getThaiDateInfo,
     calculateNextEventSpawn,
@@ -534,7 +551,7 @@ module.exports = {
     // ... เวลาสร้างเซิฟ ไห้กอปมาทั้งหมดก่อน"): every boss (normal, invasion, rift), every event and
     // each boss's maintenance delay. After that the server is separate: nothing is linked.
     // Copies start Unset; a rift keeps its schedule without the main server's Spawned mark.
-    // Bosses are written in one multipath update, events and delays in one write each.
+    // Bosses and events are one multipath write (never two, see firebase.syncServerCopy); delays one more.
     async copyRosterToServer(serverId) {
         const id = String(serverId || '');
         if (!id || id === 'main') return { bosses: 0, events: 0 };
@@ -575,30 +592,34 @@ module.exports = {
             const delay = configs[`boss_${src.id}`] || configs[src.name];
             if (delay) delays[`boss_${copy.id}`] = { ...delay };
         }
-        let eventsCopied = 0;
-        if (!(store.allEvents || []).some(e => String(e.server_id || '') === id)) {
-            if (!store.allEvents) store.allEvents = [];
-            let nextEventId = store.allEvents.reduce((max, e) => Math.max(max, e.id || 0), 0) + 1;
-            for (const src of store.allEvents.filter(e => !e.server_id)) {
-                const copy = { ...src, id: nextEventId++, server_id: id, done_on: null, pinned_alive: false, pre_spawned: false, post_maintenance: false, created_at: now, updated_at: now };
-                copy.next_spawn = calculateNextEventSpawn(copy, new Date());
-                store.allEvents.push(copy);
-                eventsCopied++;
-            }
-        }
+        const eventsCopied = addMissingEventCopies(store, id);
+        const allEvents = store.allEvents; // the cache may be replaced while a write is awaited
         const bossesCopied = Object.keys(changes).length;
         if (!bossesCopied && !eventsCopied) return { bosses: 0, events: 0 };
         save();
+        await firebase.syncServerCopy(changes, eventsCopied ? allEvents : null);
         if (bossesCopied) {
-            await firebase.syncBossUpdates(changes);
             googleSheets.mirrorMutation('batch_update_bosses', { bosses: changes }, store.meta?.dataRevision, store.settings);
         }
         if (eventsCopied) {
-            await firebase.syncAllEvents(store.allEvents);
-            googleSheets.mirrorMutation('update_events', { events: store.allEvents }, store.meta?.dataRevision, store.settings);
+            googleSheets.mirrorMutation('update_events', { events: allEvents }, store.meta?.dataRevision, store.settings);
         }
         if (Object.keys(delays).length) await this.saveResetConfigs(delays);
         return { bosses: bossesCopied, events: eventsCopied };
+    },
+
+    // Admin's "copy events from main" for a server that lacks them: one write, only what is missing.
+    async copyMissingEvents(serverId) {
+        const id = String(serverId || '');
+        if (!id || id === 'main') return 0;
+        const store = load();
+        const added = addMissingEventCopies(store, id);
+        if (!added) return 0;
+        const allEvents = store.allEvents;
+        save();
+        await firebase.syncAllEvents(allEvents);
+        googleSheets.mirrorMutation('update_events', { events: allEvents }, store.meta?.dataRevision, store.settings);
+        return added;
     },
 
     async batchUpdateBosses(updaterFn) {

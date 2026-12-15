@@ -487,3 +487,46 @@ test('push: the 🔔 status always returns complete prefs even when Firebase dro
     assert.match(ui, /Array\.isArray\(prefs\.mutedIds\)/);
     assert.match(ui, /return renderPrefs\(\)/);
 });
+
+test('a new server: bosses and events are saved in one write, so the write\'s echo cannot drop the events', async () => {
+    const firebase = require('../server/firebase');
+    const saved = { copy: firebase.syncServerCopy, bosses: firebase.syncBossUpdates, events: firebase.syncAllEvents };
+    const calls = [];
+    firebase.syncServerCopy = async (bosses, events) => { calls.push({ bosses: Object.keys(bosses).length, events: (events || []).filter(e => e.server_id === 's901').length }); return true; };
+    firebase.syncBossUpdates = async () => { calls.push('bosses alone'); return true; };
+    firebase.syncAllEvents = async () => { calls.push('events alone'); return true; };
+    try {
+        const mainEvents = db.getAllEvents().filter(e => !e.server_id).length;
+        assert.ok(mainEvents > 0);
+        const copied = await db.copyRosterToServer('s901');
+        assert.equal(copied.events, mainEvents);
+        assert.deepEqual(calls, [{ bosses: copied.bosses, events: mainEvents }]);
+    } finally {
+        Object.assign(firebase, { syncServerCopy: saved.copy, syncBossUpdates: saved.bosses, syncAllEvents: saved.events });
+        await db.deleteServerData('s901');
+    }
+});
+
+test('copy events from main adds only what the server lacks, for the main Admin only', async () => {
+    await withServer(async (base) => {
+        const { id } = await (await send(base, 'POST', '/servers', 'admin', { name: 'Events Srv' })).json();
+        try {
+            const of = (sid) => db.getAllEvents().filter(e => (e.server_id || 'main') === sid);
+            const main = of('main');
+            const copy = (role, sid = id) => send(base, 'POST', `/servers/${sid}/copy-events`, role);
+            assert.equal((await (await copy('admin')).json()).added, 0, 'nothing is doubled');
+            for (const e of of(id).slice(1)) await db.deleteEvent(e.id);
+            await send(base, 'POST', '/events', 'admin', { name: 'Own event', event_time: '20:00', occurs_on: ['monday'] }, { 'x-tracker-server': id });
+            assert.equal((await copy('member')).status, 403);
+            assert.equal((await copy('admin', 'main')).status, 400);
+            assert.equal((await copy('admin', 's999')).status, 404);
+            assert.equal((await (await copy('admin')).json()).added, main.length - 1);
+            assert.equal(of(id).length, main.length + 1, 'its own event stays');
+            assert.deepEqual(of('main'), main, 'main is untouched');
+            const ids = db.getAllEvents().map(e => e.id);
+            assert.equal(new Set(ids).size, ids.length, 'every event has its own ID');
+        } finally {
+            await send(base, 'DELETE', `/servers/${id}`, 'admin');
+        }
+    });
+});

@@ -374,6 +374,25 @@ async function syncBossUpdates(changes) {
     }
 }
 
+// One atomic RTDB write for a new game server: its bosses and the events together. As two writes,
+// the first one's echo (the realtime listener) replaced the cache with the old event list before
+// the second was sent, so the copied events were lost (2026-12-15).
+async function syncServerCopy(bossChanges, allEvents) {
+    if (!isReady()) return false;
+    try {
+        const payload = {};
+        for (const [index, boss] of Object.entries(bossChanges || {})) payload[`bosses/${index}`] = boss;
+        if (allEvents) payload.allEvents = allEvents;
+        if (Object.keys(payload).length === 0) return true;
+        await dbRef.update(revisionUpdate(payload));
+        recordFirebaseSuccess();
+        return true;
+    } catch (e) {
+        recordFirebaseError('syncServerCopy', e);
+        return false;
+    }
+}
+
 // One atomic RTDB write: update the changed boss and publish a tiny event.
 async function syncBossAndLiveEvent(bossIndex, bossData, liveEvent, recentLiveEvents) {
     if (!isReady()) return false;
@@ -606,6 +625,7 @@ module.exports = {
     syncAllBosses,
     transactionBosses,
     syncAllEvents,
+    syncServerCopy,
     syncResetConfigs,
     syncSettings,
     syncSettingsUpdates,

@@ -3277,6 +3277,15 @@ app.put('/servers/:id', requireMainAdmin, async (req, res) => {
     return serversReply(req, res, { id: server.id });
 });
 
+// POST /servers/:id/copy-events -> { added }: the main server's events this server does not have.
+app.post('/servers/:id/copy-events', requireMainAdmin, async (req, res) => {
+    const server = Servers.get(db.getSettings(), req.params.id);
+    if (!server) return res.status(404).json({ success: false, message: 'Server not found' });
+    if (server.main) return res.status(400).json({ success: false, message: 'The main server is the source' });
+    const added = await db.copyMissingEvents(server.id);
+    return serversReply(req, res, { id: server.id, added });
+});
+
 // Deleting a server also deletes its bosses and events (the browser confirms first).
 app.delete('/servers/:id', requireMainAdmin, async (req, res) => {
     const settings = db.getSettings();

@@ -144,8 +144,8 @@
         try { return localStorage.getItem('tracker_lang') === 'th' ? 'th' : 'en'; } catch (_) { return 'en'; }
     }
     const TEXT = {
-        en: { manage: 'Servers', title: 'Game servers', add: 'Add server', name: 'Server name', color: 'Colour', invLabel: 'Invasion label', invColor: 'Invasion colour', save: 'Save', del: 'Delete', close: 'Close', mainNote: 'Main server (cannot be deleted)', confirmDel: 'Delete server "{name}" and all its bosses and events? This cannot be undone.', needName: 'Enter a server name', failed: 'Could not save. Try again.', adminPass: 'Admin password', memberPass: 'Member password', passSet: 'set · blank = keep', passNone: 'not set', passNote: 'Admin sees every server. A server\'s Member password opens only that server. Every password must be different, at least 8 characters.', copyNote: 'A new server starts as a copy of everything on the main server (bosses, invasion, rift, events, maintenance delays), all Unset. After that each server is separate.' },
-        th: { manage: 'เซิร์ฟเวอร์', title: 'เซิร์ฟเวอร์เกม', add: 'เพิ่มเซิร์ฟเวอร์', name: 'ชื่อเซิร์ฟ', color: 'สี', invLabel: 'ป้ายอินเว', invColor: 'สีอินเว', save: 'บันทึก', del: 'ลบ', close: 'ปิด', mainNote: 'เซิร์ฟหลัก (ลบไม่ได้)', confirmDel: 'ลบเซิร์ฟ "{name}" พร้อมบอสและกิจกรรมทั้งหมดของเซิร์ฟนี้? ย้อนกลับไม่ได้', needName: 'ใส่ชื่อเซิร์ฟ', failed: 'บันทึกไม่สำเร็จ ลองใหม่', adminPass: 'รหัส Admin', memberPass: 'รหัส Member', passSet: 'ตั้งแล้ว · เว้นว่าง = ใช้รหัสเดิม', passNone: 'ยังไม่ได้ตั้ง', passNote: 'Admin เห็นทุกเซิร์ฟ รหัส Member ของเซิร์ฟไหน เข้าได้เฉพาะเซิร์ฟนั้น ทุกรหัสต้องไม่ซ้ำกัน อย่างน้อย 8 ตัวอักษร', copyNote: 'เซิร์ฟใหม่จะคัดลอกทุกอย่างจากเซิร์ฟหลัก (บอส อินเว บอสริฟ กิจกรรม ค่าดีเลย์ปิดปรับปรุง) โดยยังไม่ลงเวลา หลังจากนั้นแต่ละเซิร์ฟแยกกันทั้งหมด' }
+        en: { copyEvents: 'Copy events from main', eventsAdded: 'Added {n} events', eventsNone: 'Nothing to add: all main events are here', manage: 'Servers', title: 'Game servers', add: 'Add server', name: 'Server name', color: 'Colour', invLabel: 'Invasion label', invColor: 'Invasion colour', save: 'Save', del: 'Delete', close: 'Close', mainNote: 'Main server (cannot be deleted)', confirmDel: 'Delete server "{name}" and all its bosses and events? This cannot be undone.', needName: 'Enter a server name', failed: 'Could not save. Try again.', adminPass: 'Admin password', memberPass: 'Member password', passSet: 'set · blank = keep', passNone: 'not set', passNote: 'Admin sees every server. A server\'s Member password opens only that server. Every password must be different, at least 8 characters.', copyNote: 'A new server starts as a copy of everything on the main server (bosses, invasion, rift, events, maintenance delays), all Unset. After that each server is separate.' },
+        th: { copyEvents: 'คัดลอกกิจกรรมจากเซิร์ฟหลัก', eventsAdded: 'เพิ่มแล้ว {n} กิจกรรม', eventsNone: 'มีกิจกรรมครบแล้ว ไม่มีอะไรต้องเพิ่ม', manage: 'เซิร์ฟเวอร์', title: 'เซิร์ฟเวอร์เกม', add: 'เพิ่มเซิร์ฟเวอร์', name: 'ชื่อเซิร์ฟ', color: 'สี', invLabel: 'ป้ายอินเว', invColor: 'สีอินเว', save: 'บันทึก', del: 'ลบ', close: 'ปิด', mainNote: 'เซิร์ฟหลัก (ลบไม่ได้)', confirmDel: 'ลบเซิร์ฟ "{name}" พร้อมบอสและกิจกรรมทั้งหมดของเซิร์ฟนี้? ย้อนกลับไม่ได้', needName: 'ใส่ชื่อเซิร์ฟ', failed: 'บันทึกไม่สำเร็จ ลองใหม่', adminPass: 'รหัส Admin', memberPass: 'รหัส Member', passSet: 'ตั้งแล้ว · เว้นว่าง = ใช้รหัสเดิม', passNone: 'ยังไม่ได้ตั้ง', passNote: 'Admin เห็นทุกเซิร์ฟ รหัส Member ของเซิร์ฟไหน เข้าได้เฉพาะเซิร์ฟนั้น ทุกรหัสต้องไม่ซ้ำกัน อย่างน้อย 8 ตัวอักษร', copyNote: 'เซิร์ฟใหม่จะคัดลอกทุกอย่างจากเซิร์ฟหลัก (บอส อินเว บอสริฟ กิจกรรม ค่าดีเลย์ปิดปรับปรุง) โดยยังไม่ลงเวลา หลังจากนั้นแต่ละเซิร์ฟแยกกันทั้งหมด' }
     };
     const tr = (key, vars) => String(TEXT[lang()][key] || TEXT.en[key] || key).replace(/\{(\w+)\}/g, (_, k) => (vars && vars[k] !== undefined ? vars[k] : ''));
 
@@ -281,9 +281,30 @@
             });
             actions.push(del);
         }
+        // Adds only the main events this server lacks; its own events stay as they are.
+        let events = null;
+        if (server && !server.main) {
+            const result = el('span', { class: 'ssm-note', role: 'status' });
+            const copy = el('button', { type: 'button', class: 'ssb-btn' }, [tr('copyEvents')]);
+            copy.addEventListener('click', async () => {
+                error.textContent = '';
+                result.textContent = '';
+                copy.disabled = true;
+                try {
+                    const { added } = await call('POST', `/servers/${encodeURIComponent(server.id)}/copy-events`);
+                    result.textContent = added ? tr('eventsAdded', { n: added }) : tr('eventsNone');
+                } catch (e) {
+                    error.textContent = e.message || tr('failed');
+                } finally {
+                    copy.disabled = false;
+                }
+            });
+            events = el('div', { class: 'ssm-fields ssm-pass' }, [copy, result]);
+        }
         return el('div', { class: 'ssm-row' }, [
             el('div', { class: 'ssm-fields' }, [color, name, invColor, invLabel, ...actions]),
             withPasswords ? el('div', { class: 'ssm-fields ssm-pass' }, [memberPass]) : null,
+            events,
             server && server.main ? el('div', { class: 'ssm-note' }, [tr('mainNote')]) : null,
             error
         ]);
