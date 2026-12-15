@@ -284,3 +284,31 @@ test('rift hook: Admin picks one server; the same phone boss_id marks only that 
         assert.equal(db.getSettings().riftHookServer, 'main');
     });
 });
+
+test('rift hook secret: only the main Admin can copy it, on request, and it is never in the page or /poll', async () => {
+    const saved = process.env.RIFT_HOOK_SECRET;
+    process.env.RIFT_HOOK_SECRET = SECRET;
+    try {
+        await withServer(async (base) => {
+            const ask = (headers) => fetch(`${base}/settings/rift-hook/secret`, { method: 'POST', redirect: 'manual', headers: { Accept: 'application/json', ...headers } });
+            const ok = await ask({ Cookie: cookie('admin') });
+            assert.equal(ok.status, 200);
+            assert.equal(ok.headers.get('cache-control'), 'no-store');
+            assert.equal((await ok.json()).secret, SECRET);
+
+            for (const headers of [{}, { Cookie: cookie('member') }, { Cookie: cookie('admin'), Origin: 'https://evil.example' }]) {
+                const res = await ask(headers);
+                assert.ok(res.status === 401 || res.status === 403, `refused, got ${res.status}`);
+                assert.ok(!(await res.text()).includes(SECRET));
+            }
+            for (const path of ['/', '/poll']) {
+                const text = await (await fetch(base + path, { headers: { Cookie: cookie('admin') } })).text();
+                assert.ok(!text.includes(SECRET), `${path} never carries it`);
+            }
+            delete process.env.RIFT_HOOK_SECRET;
+            assert.equal((await ask({ Cookie: cookie('admin') })).status, 503);
+        });
+    } finally {
+        if (saved === undefined) delete process.env.RIFT_HOOK_SECRET; else process.env.RIFT_HOOK_SECRET = saved;
+    }
+});

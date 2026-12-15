@@ -3124,6 +3124,16 @@ app.put('/settings/rift-hook', requireMainAdmin, async (req, res) => {
     return res.json({ success: true, riftHookEnabled: saved.riftHookEnabled === true, riftHookServer: riftHookServerId(saved) });
 });
 
+// POST /settings/rift-hook/secret -> { secret } (main Admin). For setting up the Maluk Signal app on
+// another device (owner 2026-12-15). POST, so the same-origin check applies and nothing prefetches
+// it. Never put the secret in page props, /poll or a log.
+app.post('/settings/rift-hook/secret', requireMainAdmin, (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    const secret = String(process.env.RIFT_HOOK_SECRET || '');
+    if (!secret) return res.status(503).json({ success: false, message: 'Rift hook is not configured' });
+    return res.json({ success: true, secret });
+});
+
 // PUT /bosses/:id/sound -> { alert_sound: key | null }; special (rift) bosses only.
 app.put('/bosses/:id/sound', requireAdmin, async (req, res) => {
     const id = Number(req.params.id);

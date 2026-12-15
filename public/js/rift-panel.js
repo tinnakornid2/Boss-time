@@ -37,7 +37,7 @@
             marks_hint: 'Use ✅ Opened / ❌ Not opened / 🕒 Adjust time on the boss row in the dashboard.',
             hook_seen: '📱 PURPLE notified {notified} · lobby {lobby}', hook_use: 'Use this time',
             remaining: 'Play time left (in game)', remaining_preview: '→ lobby {lobby} · close {close} (counts as opened)', remaining_bad: 'Up to the play time (e.g. 42:10)',
-            hook_title: 'Auto-mark from PURPLE notifications', hook_on: 'On', hook_off: 'Off', hook_server: 'Server of the PURPLE account', hook_server_hint: 'Only this server is marked. Other servers are never touched. Nothing to change on the phone.', hook_server_missing: 'Choose a server', hook_hint: 'Optional. When on, an Android emulator that sees the PURPLE notification «Maluk rift has appeared» marks the rift ✅ Opened by itself (lobby = 1 min before the notification). Off: those signals are ignored. You can always press ✅ / ❌ / 🕒 yourself.'
+            hook_title: 'Auto-mark from PURPLE notifications', hook_on: 'On', hook_off: 'Off', hook_server: 'Server of the PURPLE account', hook_server_hint: 'Only this server is marked. Other servers are never touched. Nothing to change on the phone.', hook_server_missing: 'Choose a server', hook_secret: 'Copy the secret', hook_secret_hint: 'For the Maluk Signal app on another device: paste it there. Do not share it.', hook_secret_copied: 'Copied. Paste it in Maluk Signal.', hook_secret_manual: 'Press and hold to copy:', hook_hint: 'Optional. When on, an Android emulator that sees the PURPLE notification «Maluk rift has appeared» marks the rift ✅ Opened by itself (lobby = 1 min before the notification). Off: those signals are ignored. You can always press ✅ / ❌ / 🕒 yourself.'
         },
         th: {
             title: 'ดันเจี้ยนริฟท์', add: 'เพิ่มบอสริฟท์', name: 'ชื่อบอส',
@@ -65,7 +65,7 @@
             marks_hint: 'กด ✅ เกิด / ❌ ไม่เกิด / 🕒 ปรับเวลา ได้ที่แถวบอสในหน้าหลัก',
             hook_seen: '📱 PURPLE แจ้งเตือน {notified} · ล็อบบี้ {lobby}', hook_use: 'ใช้เวลานี้',
             remaining: 'เวลาเล่นที่เหลือ (ในเกม)', remaining_preview: '→ ล็อบบี้ {lobby} · ปิด {close} (นับเป็นดันเปิด)', remaining_bad: 'ไม่เกินเวลาเล่น (เช่น 42:10)',
-            hook_title: 'ตั้งดันเปิดอัตโนมัติจากแจ้งเตือน PURPLE', hook_on: 'เปิด', hook_off: 'ปิด', hook_server: 'เซิร์ฟที่บัญชี PURPLE เล่นอยู่', hook_server_hint: 'ตั้งดันเปิดให้เฉพาะเซิร์ฟนี้ เซิร์ฟอื่นไม่ถูกแตะ ไม่ต้องแก้อะไรในมือถือ', hook_server_missing: 'เลือกเซิร์ฟ', hook_hint: 'ระบบเสริม ใช้หรือไม่ใช้ก็ได้ เมื่อเปิด Android จำลองที่เห็นแจ้งเตือน PURPLE «รอยแยกปราสาทของมัลลุคได้ปรากฏ» จะตั้งดันเปิด ✅ ให้เอง (ล็อบบี้ = 1 นาทีก่อนแจ้งเตือน) เมื่อปิด ระบบไม่สนสัญญาณนี้ ยังกด ✅ / ❌ / 🕒 เองได้เสมอ'
+            hook_title: 'ตั้งดันเปิดอัตโนมัติจากแจ้งเตือน PURPLE', hook_on: 'เปิด', hook_off: 'ปิด', hook_server: 'เซิร์ฟที่บัญชี PURPLE เล่นอยู่', hook_server_hint: 'ตั้งดันเปิดให้เฉพาะเซิร์ฟนี้ เซิร์ฟอื่นไม่ถูกแตะ ไม่ต้องแก้อะไรในมือถือ', hook_server_missing: 'เลือกเซิร์ฟ', hook_secret: 'คัดลอกรหัสลับ', hook_secret_hint: 'สำหรับแอป Maluk Signal ในเครื่องอื่น นำไปวางในแอป อย่าส่งให้คนอื่น', hook_secret_copied: 'คัดลอกแล้ว นำไปวางในแอป Maluk Signal', hook_secret_manual: 'กดค้างเพื่อคัดลอก:', hook_hint: 'ระบบเสริม ใช้หรือไม่ใช้ก็ได้ เมื่อเปิด Android จำลองที่เห็นแจ้งเตือน PURPLE «รอยแยกปราสาทของมัลลุคได้ปรากฏ» จะตั้งดันเปิด ✅ ให้เอง (ล็อบบี้ = 1 นาทีก่อนแจ้งเตือน) เมื่อปิด ระบบไม่สนสัญญาณนี้ ยังกด ✅ / ❌ / 🕒 เองได้เสมอ'
         }
     };
     const lang = () => { try { return localStorage.getItem('tracker_lang') === 'th' ? 'th' : 'en'; } catch (_) { return 'en'; } };
@@ -159,7 +159,32 @@
             h('label', { class: 'rp-hook-row' }, input, h('strong', null, tr('hook_title')),
                 h('span', { class: `rp-phase ${riftHookEnabled ? 'rp-phase-OPEN' : ''}` }, riftHookEnabled ? tr('hook_on') : tr('hook_off'))),
             picker,
+            canManage ? secretCopy() : null,
             h('span', { class: 'rp-note' }, tr('hook_hint')));
+    }
+
+    // Sets up the Maluk Signal app on another device. The secret is fetched only on a click and is
+    // shown only when the browser refuses to copy it.
+    function secretCopy() {
+        const out = h('div', { class: 'rp-note', role: 'status' }, tr('hook_secret_hint'));
+        const button = h('button', { type: 'button', class: 'rp-btn', onclick: async () => {
+            button.disabled = true;
+            try {
+                const { secret } = await api('POST', '/settings/rift-hook/secret');
+                try {
+                    await navigator.clipboard.writeText(secret);
+                    out.replaceChildren(tr('hook_secret_copied'));
+                } catch (_) {
+                    const field = h('input', { type: 'text', class: 'rp-secret', readonly: true, value: secret, 'aria-label': tr('hook_secret') });
+                    out.replaceChildren(tr('hook_secret_manual'), field);
+                    field.select();
+                }
+            } catch (e) {
+                out.replaceChildren(e.message || tr('error'));
+            }
+            button.disabled = false;
+        } }, tr('hook_secret'));
+        return h('div', { class: 'rp-secret-row' }, button, out);
     }
 
     async function run(action) {
@@ -420,6 +445,9 @@
             #rift-panel .rp-hook-row{cursor:pointer}#rift-panel .rp-hook .rp-field{flex:none}#rift-panel .rp-hook select.rp-select{flex:none;width:100%}
             #rift-panel .rp-hook-row{display:flex;align-items:center;gap:8px}
             #rift-panel .rp-hook input{width:16px;height:16px;accent-color:#7c3aed}
+            #rift-panel .rp-secret-row{display:flex;flex-direction:column;align-items:flex-start;gap:4px}
+            #rift-panel .rp-hook input.rp-secret{display:block;box-sizing:border-box;width:100%;height:auto;margin-top:4px;padding:6px 8px;border-radius:8px;border:1px solid rgba(124,58,237,.45);background:#0f172a;color:#fff;font-family:monospace}
+            #rift-panel .rp-secret-row>.rp-note{width:100%}
             #rift-panel .rp-narrow{flex:0 1 80px}
             #rift-panel .rp-timeline{display:flex;flex-direction:column;gap:6px;padding:8px;border:1px solid rgba(255,255,255,.08);border-radius:8px}
             #rift-panel .rp-wait{display:flex;flex-direction:column;gap:2px;font-size:10px;color:#a1a1aa}
