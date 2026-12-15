@@ -563,6 +563,8 @@ module.exports = {
                 updated_at: now
             };
             delete copy.shared_id;
+            delete copy.rift_hook_at; // a PURPLE notification belongs to the server it was seen on
+            delete copy.rift_hook_lobby_at;
             if (src.kind === 'rift' && src.rift) {
                 const rift = { ...src.rift };
                 delete rift.confirmed; // a Spawned mark belongs to the server it was seen on

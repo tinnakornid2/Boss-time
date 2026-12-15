@@ -243,3 +243,44 @@ test('rift hook keeps the PURPLE time on the boss; Edit and 🕒 show it for 24 
     assert.match(src, /form\.dataset\.exactLobby && clock\(form\.dataset\.exactLobby\) === typed/, 'Use this time keeps the exact day');
     assert.match(src, /hook_seen: '📱 PURPLE แจ้งเตือน \{notified\} · ล็อบบี้ \{lobby\}', hook_use: 'ใช้เวลานี้'/);
 });
+test('rift hook: Admin picks one server; the same phone boss_id marks only that server\'s rift', async () => {
+    process.env.RIFT_HOOK_SECRET = SECRET;
+    await db.updateSettings({ riftHookEnabled: true });
+    const main = await db.createBoss({ name: 'Hook Rift Servers', location: 'Test', kind: 'rift', rift: { lobby_min: 1 } });
+    await db.updateBoss(main.id, { rift_hook_at: new Date().toISOString(), rift_hook_lobby_at: new Date().toISOString() });
+    const json = { Cookie: cookie('admin'), 'Content-Type': 'application/json', Accept: 'application/json' };
+    await withServer(async (base) => {
+        const call = (method, url, body, headers = json) => fetch(base + url, { method, headers, body: body ? JSON.stringify(body) : undefined });
+        const { id } = await (await call('POST', '/servers', { name: 'Hook Server' })).json();
+        const copy = db.getBosses().find(b => b.server_id === id && Number(b.copied_from) === main.id);
+        assert.equal(copy.rift_hook_at, undefined, 'a copy does not inherit the main notification');
+        await db.updateBoss(main.id, { rift_hook_at: null, rift_hook_lobby_at: null });
+
+        assert.equal((await call('PUT', '/settings/rift-hook', { server: id }, { ...json, Cookie: cookie('member') })).status, 403);
+        assert.equal((await call('PUT', '/settings/rift-hook', { server: 's99999' })).status, 400);
+        assert.equal((await call('PUT', '/settings/rift-hook', {})).status, 400);
+        const set = await (await call('PUT', '/settings/rift-hook', { server: id })).json();
+        assert.deepEqual([set.riftHookEnabled, set.riftHookServer], [true, id]);
+        const revision = db.getDataRevision();
+        await call('PUT', '/settings/rift-hook', { server: id });
+        assert.equal(db.getDataRevision(), revision, 'unchanged writes nothing');
+        assert.equal((await (await call('GET', '/poll')).json()).riftHookServer, id);
+        assert.equal((await (await call('GET', '/poll', undefined, { ...json, Cookie: cookie('member') })).json()).riftHookServer, undefined);
+
+        const first = await (await hook(base, { boss_id: main.id })).json();
+        assert.equal(first.boss_id, copy.id);
+        assert.equal(db.getBoss(copy.id).rift.confirmed, true);
+        assert.notEqual(db.getBoss(main.id).rift.confirmed, true, 'main untouched');
+
+        await call('PUT', '/settings/rift-hook', { server: 'main' });
+        const second = await (await hook(base, { boss_id: copy.id })).json();
+        assert.equal(second.boss_id, main.id, 'a copy ID maps back to main');
+
+        await call('PUT', '/settings/rift-hook', { server: id });
+        await db.deleteBoss(copy.id);
+        assert.equal((await hook(base, { boss_id: main.id })).status, 404, 'no such rift there: main is not marked instead');
+        await call('DELETE', `/servers/${id}`);
+        assert.equal(db.getSettings().riftHookEnabled, false, 'deleting the picked server turns it off');
+        assert.equal(db.getSettings().riftHookServer, 'main');
+    });
+});

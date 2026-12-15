@@ -37,7 +37,7 @@
             marks_hint: 'Use ✅ Opened / ❌ Not opened / 🕒 Adjust time on the boss row in the dashboard.',
             hook_seen: '📱 PURPLE notified {notified} · lobby {lobby}', hook_use: 'Use this time',
             remaining: 'Play time left (in game)', remaining_preview: '→ lobby {lobby} · close {close} (counts as opened)', remaining_bad: 'Up to the play time (e.g. 42:10)',
-            hook_title: 'Auto-mark from PURPLE notifications', hook_on: 'On', hook_off: 'Off', hook_hint: 'Optional. When on, an Android emulator that sees the PURPLE notification «Maluk rift has appeared» marks the rift ✅ Opened by itself (lobby = 1 min before the notification). Off: those signals are ignored. You can always press ✅ / ❌ / 🕒 yourself.'
+            hook_title: 'Auto-mark from PURPLE notifications', hook_on: 'On', hook_off: 'Off', hook_server: 'Server of the PURPLE account', hook_server_hint: 'Only this server is marked. Other servers are never touched. Nothing to change on the phone.', hook_server_missing: 'Choose a server', hook_hint: 'Optional. When on, an Android emulator that sees the PURPLE notification «Maluk rift has appeared» marks the rift ✅ Opened by itself (lobby = 1 min before the notification). Off: those signals are ignored. You can always press ✅ / ❌ / 🕒 yourself.'
         },
         th: {
             title: 'ดันเจี้ยนริฟท์', add: 'เพิ่มบอสริฟท์', name: 'ชื่อบอส',
@@ -65,7 +65,7 @@
             marks_hint: 'กด ✅ เกิด / ❌ ไม่เกิด / 🕒 ปรับเวลา ได้ที่แถวบอสในหน้าหลัก',
             hook_seen: '📱 PURPLE แจ้งเตือน {notified} · ล็อบบี้ {lobby}', hook_use: 'ใช้เวลานี้',
             remaining: 'เวลาเล่นที่เหลือ (ในเกม)', remaining_preview: '→ ล็อบบี้ {lobby} · ปิด {close} (นับเป็นดันเปิด)', remaining_bad: 'ไม่เกินเวลาเล่น (เช่น 42:10)',
-            hook_title: 'ตั้งดันเปิดอัตโนมัติจากแจ้งเตือน PURPLE', hook_on: 'เปิด', hook_off: 'ปิด', hook_hint: 'ระบบเสริม ใช้หรือไม่ใช้ก็ได้ เมื่อเปิด Android จำลองที่เห็นแจ้งเตือน PURPLE «รอยแยกปราสาทของมัลลุคได้ปรากฏ» จะตั้งดันเปิด ✅ ให้เอง (ล็อบบี้ = 1 นาทีก่อนแจ้งเตือน) เมื่อปิด ระบบไม่สนสัญญาณนี้ ยังกด ✅ / ❌ / 🕒 เองได้เสมอ'
+            hook_title: 'ตั้งดันเปิดอัตโนมัติจากแจ้งเตือน PURPLE', hook_on: 'เปิด', hook_off: 'ปิด', hook_server: 'เซิร์ฟที่บัญชี PURPLE เล่นอยู่', hook_server_hint: 'ตั้งดันเปิดให้เฉพาะเซิร์ฟนี้ เซิร์ฟอื่นไม่ถูกแตะ ไม่ต้องแก้อะไรในมือถือ', hook_server_missing: 'เลือกเซิร์ฟ', hook_hint: 'ระบบเสริม ใช้หรือไม่ใช้ก็ได้ เมื่อเปิด Android จำลองที่เห็นแจ้งเตือน PURPLE «รอยแยกปราสาทของมัลลุคได้ปรากฏ» จะตั้งดันเปิด ✅ ให้เอง (ล็อบบี้ = 1 นาทีก่อนแจ้งเตือน) เมื่อปิด ระบบไม่สนสัญญาณนี้ ยังกด ✅ / ❌ / 🕒 เองได้เสมอ'
         }
     };
     const lang = () => { try { return localStorage.getItem('tracker_lang') === 'th' ? 'th' : 'en'; } catch (_) { return 'en'; } };
@@ -103,6 +103,9 @@
     let status = '';
     let sharedSounds = {};
     let riftHookEnabled = false;
+    let riftHookServer = null;
+    let servers = [];
+    let canManage = false;
 
     async function api(method, url, body) {
         const res = await fetch(url, {
@@ -126,6 +129,9 @@
             bosses = (json.bosses || []).filter(RS.isRift);
             if (json.sharedSounds !== undefined) sharedSounds = json.sharedSounds || {};
             riftHookEnabled = json.riftHookEnabled === true;
+            riftHookServer = json.riftHookServer || null;
+            servers = Array.isArray(json.servers) ? json.servers : [];
+            canManage = json.canManageServers === true;
             status = '';
         } catch (_) {
             status = tr('failed');
@@ -140,9 +146,19 @@
             const enabled = input.checked;
             run(() => api('PUT', '/settings/rift-hook', { enabled }));
         } });
-        return h('label', { class: 'rp-card rp-hook' },
-            h('span', { class: 'rp-hook-row' }, input, h('strong', null, tr('hook_title')),
+        // One PURPLE account plays on one server, so exactly one server is picked (owner 2026-12-15).
+        const picker = canManage && servers.length > 1 ? h('label', { class: 'rp-field' }, tr('hook_server'),
+            h('select', { class: 'rp-select', name: 'hook_server', onchange: (e) => {
+                const server = e.target.value;
+                if (server) run(() => api('PUT', '/settings/rift-hook', { server }));
+            } },
+                riftHookServer ? null : h('option', { value: '', selected: true }, tr('hook_server_missing')),
+                servers.map(s => h('option', { value: s.id, selected: s.id === riftHookServer }, s.name))),
+            h('span', { class: 'rp-note' }, tr('hook_server_hint'))) : null;
+        return h('div', { class: 'rp-card rp-hook' },
+            h('label', { class: 'rp-hook-row' }, input, h('strong', null, tr('hook_title')),
                 h('span', { class: `rp-phase ${riftHookEnabled ? 'rp-phase-OPEN' : ''}` }, riftHookEnabled ? tr('hook_on') : tr('hook_off'))),
+            picker,
             h('span', { class: 'rp-note' }, tr('hook_hint')));
     }
 
@@ -401,7 +417,7 @@
             #rift-panel .rp-row{gap:6px}
             #rift-panel .rp-mmss{display:inline-flex;align-items:center;align-self:flex-start;background:#18181b;border:1px solid #3f3f46;border-radius:6px;padding:4px 8px;cursor:text}#rift-panel .rp-mmss:focus-within{border-color:rgba(251,191,36,.6)}#rift-panel .rp-mmss b{font:600 16px ui-monospace,Consolas,monospace;color:#f4f4f5;padding:0 1px}#rift-panel .rp-mmss input.rp-mmss-part{font:600 16px ui-monospace,Consolas,monospace!important;text-align:center;width:2.4ch!important;max-width:2.4ch;padding:1px 0!important;border:0!important;background:transparent!important;border-radius:3px!important;caret-color:transparent}#rift-panel .rp-mmss input.rp-mmss-part::placeholder{color:#f4f4f5;opacity:1}#rift-panel .rp-mmss input.rp-mmss-part:focus{outline:none;background:#2563eb!important}#rift-panel .rp-mmss input.rp-mmss-part::selection{background:#2563eb;color:#fff}
             #rift-panel .rp-hookline{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border-radius:8px;background:rgba(124,58,237,.15);border:1px solid rgba(124,58,237,.45);font-size:11px;color:#ddd6fe}
-            #rift-panel .rp-hook{cursor:pointer}
+            #rift-panel .rp-hook-row{cursor:pointer}#rift-panel .rp-hook .rp-field{flex:none}#rift-panel .rp-hook select.rp-select{flex:none;width:100%}
             #rift-panel .rp-hook-row{display:flex;align-items:center;gap:8px}
             #rift-panel .rp-hook input{width:16px;height:16px;accent-color:#7c3aed}
             #rift-panel .rp-narrow{flex:0 1 80px}

@@ -2230,6 +2230,7 @@ function getDashboardProps(req) {
         announcement: serverSettingOf(scoped.server, 'announcement'),
         sharedSounds: serverSettingOf(scoped.server, 'sharedSounds'),
         riftHookEnabled: settings.riftHookEnabled === true,
+        ...(scoped.canManageServers ? { riftHookServer: riftHookServerId(settings) } : {}),
         appDownloadUrl: settings.appDownloadUrl || null,
         resetTimeConfigs: db.getResetConfigs(),
         savedMaintenanceEndTime: serverSettingOf(scoped.server, 'savedMaintenanceEndTime'),
@@ -2546,12 +2547,29 @@ function hasValidRiftHookSecret(req) {
 
 const RIFT_HOOK_DUPLICATE_MS = 20 * 60 * 1000;
 
-function riftHookTarget(body) {
+// The one server the PURPLE account plays on (owner 2026-12-15: one account, one server).
+// null = the chosen server no longer exists.
+function riftHookServerId(settings) {
+    const server = Servers.get(settings, (settings && settings.riftHookServer) || 'main');
+    return server ? server.id : null;
+}
+
+// The phone keeps sending the same boss_id whichever server Admin picked, so the ID is mapped to
+// the same rift on that server: itself, its copy (copied_from), or the one rift with its name.
+function riftHookTarget(body, serverId) {
     // Stored (not projected) rift bosses; the projection is only for display.
-    const rifts = db.getBosses().filter(RiftSchedule.isRift).map(b => db.getBoss(b.id)).filter(Boolean);
+    const all = db.getBosses().filter(RiftSchedule.isRift).map(b => db.getBoss(b.id)).filter(Boolean);
+    const rifts = all.filter(b => Servers.inServer(b, serverId));
     const id = body && body.boss_id !== undefined ? Number(body.boss_id) : null;
-    if (id !== null) return rifts.find(b => Number(b.id) === id) || null;
-    return rifts.length === 1 ? rifts[0] : null;
+    if (id === null) return rifts.length === 1 ? rifts[0] : null;
+    const sent = all.find(b => Number(b.id) === id);
+    const direct = rifts.find(b => Number(b.id) === id);
+    if (direct) return direct;
+    const origin = Number((sent && sent.copied_from) || id);
+    const linked = rifts.filter(b => Number(b.id) === origin || Number(b.copied_from) === origin);
+    if (linked.length === 1) return linked[0];
+    const named = sent ? rifts.filter(b => String(b.name || '').trim().toLowerCase() === String(sent.name || '').trim().toLowerCase()) : [];
+    return named.length === 1 ? named[0] : null;
 }
 
 app.post('/api/rift/opened', async (req, res) => {
@@ -2561,7 +2579,9 @@ app.post('/api/rift/opened', async (req, res) => {
     if (process.env.VERCEL && !db.isCloudDataReady()) return res.status(503).json({ success: false, message: 'Data not ready' });
     // Optional helper: Admin switches it on in Settings → Rift. Off = accepted but ignored, no write.
     if (db.getSettings().riftHookEnabled !== true) return res.json({ success: true, ignored: true, reason: 'disabled' });
-    const boss = riftHookTarget(req.body || {});
+    const hookServer = riftHookServerId(db.getSettings());
+    if (!hookServer) return res.json({ success: true, ignored: true, reason: 'server_missing' });
+    const boss = riftHookTarget(req.body || {}, hookServer);
     if (!boss) return res.status(404).json({ success: false, message: 'Rift boss not found: send boss_id' });
     // How late PURPLE is: Admin's "PURPLE late by (sec)" on the rift (default 0), so tuning it needs
     // no code change or deploy (owner 2026-12-07). A delay_min sent by the device overrides it.
@@ -2716,6 +2736,7 @@ app.get('/poll', async (req, res) => {
         announcement: serverSettingOf(scoped.server, 'announcement'),
         sharedSounds: serverSettingOf(scoped.server, 'sharedSounds'),
         riftHookEnabled: settings.riftHookEnabled === true,
+        ...(scoped.canManageServers ? { riftHookServer: riftHookServerId(settings) } : {}),
         appDownloadUrl: settings.appDownloadUrl || null,
         appVersion: APP_VERSION,
         hideInvasionBosses: scoped.hideInvasionBosses,
@@ -3086,13 +3107,21 @@ app.put('/settings/shared-sounds', requireAdmin, async (req, res) => {
     return res.json({ success: true, sharedSounds: next });
 });
 
-// PUT /settings/rift-hook -> { enabled: boolean } (Admin). Turns the PURPLE notification hook
-// (POST /api/rift/opened) on or off for everyone. Off by default; an unchanged value writes nothing.
+// PUT /settings/rift-hook -> { enabled?: boolean, server?: server id } (Admin). Turns the PURPLE
+// notification hook (POST /api/rift/opened) on or off and picks the one server it marks (main by
+// default). Off by default; an unchanged value writes nothing.
 app.put('/settings/rift-hook', requireMainAdmin, async (req, res) => {
-    if (typeof req.body.enabled !== 'boolean') return res.status(400).json({ success: false, message: 'enabled must be true or false' });
-    const current = db.getSettings().riftHookEnabled === true;
-    if (current !== req.body.enabled) await db.updateSettings({ riftHookEnabled: req.body.enabled }); // one settings key
-    return res.json({ success: true, riftHookEnabled: req.body.enabled });
+    const { enabled, server } = req.body || {};
+    if (enabled === undefined && server === undefined) return res.status(400).json({ success: false, message: 'enabled or server is required' });
+    if (enabled !== undefined && typeof enabled !== 'boolean') return res.status(400).json({ success: false, message: 'enabled must be true or false' });
+    const settings = db.getSettings();
+    if (server !== undefined && (typeof server !== 'string' || !server || !Servers.get(settings, server))) return res.status(400).json({ success: false, message: 'Server not found' });
+    const updates = {};
+    if (enabled !== undefined && (settings.riftHookEnabled === true) !== enabled) updates.riftHookEnabled = enabled;
+    if (server !== undefined && (settings.riftHookServer || 'main') !== server) updates.riftHookServer = server;
+    if (Object.keys(updates).length) await db.updateSettings(updates); // only the changed keys
+    const saved = db.getSettings();
+    return res.json({ success: true, riftHookEnabled: saved.riftHookEnabled === true, riftHookServer: riftHookServerId(saved) });
 });
 
 // PUT /bosses/:id/sound -> { alert_sound: key | null }; special (rift) bosses only.
@@ -3249,6 +3278,8 @@ app.delete('/servers/:id', requireMainAdmin, async (req, res) => {
     // Its guest passes go with it (its own passwords are in the deleted entry).
     const guests = (settings.temporaryPasswords || []).filter(t => t.server_id !== server.id);
     const update = { servers: all };
+    // PURPLE detection on a deleted server stops; it never moves to another server by itself.
+    if (settings.riftHookServer === server.id) Object.assign(update, { riftHookEnabled: false, riftHookServer: 'main' });
     if (guests.length !== (settings.temporaryPasswords || []).length) update.temporaryPasswords = guests;
     try {
         await db.updateSettings(update);
