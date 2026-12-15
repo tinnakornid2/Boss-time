@@ -626,6 +626,13 @@ ipcMain.handle('show-main-window', () => {
     }
 });
 
+// Sent by preload.js after a native confirm/alert closes. Only a window that is already in front is
+// touched, so this can never take focus away from the game.
+ipcMain.on('restore-input-focus', (event) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (win && !win.isDestroyed() && win.isFocused()) win.focusOnWebView();
+});
+
 ipcMain.handle('sync-invasion-visibility', async (_, hide) => {
     const shouldHide = Boolean(hide);
     if (mainWindow && !mainWindow.isDestroyed()) {

@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webFrame } = require('electron');
 
 contextBridge.exposeInMainWorld('electronAPI', {
     isDesktop: true,
@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onTrackerDataUpdated: (callback) => {
         ipcRenderer.on('tracker-data-updated', (_, data) => callback(data));
     },
+    restoreInputFocus: () => { ipcRenderer.send('restore-input-focus'); },
     showMainWindow: () => ipcRenderer.invoke('show-main-window'),
     toggleHudVisibility: () => ipcRenderer.invoke('toggle-hud-visibility'),
     onClickThroughChanged: (callback) => {
@@ -62,6 +63,18 @@ contextBridge.exposeInMainWorld('electronAPI', {
         ipcRenderer.on('update-download-error', (_, err) => callback(err));
     }
 });
+
+// Electron on Windows: after window.confirm()/alert() closes, the window looks focused but the page
+// no longer receives typing (the announcement box stayed empty). Give the page its focus back.
+webFrame.executeJavaScript(`(() => {
+    for (const name of ['confirm', 'alert']) {
+        const native = window[name];
+        window[name] = function (...args) {
+            try { return native.apply(window, args); }
+            finally { window.electronAPI?.restoreInputFocus?.(); }
+        };
+    }
+})()`).catch(() => {});
 
 // Main Window Desktop Update Banner Handler
 window.addEventListener('DOMContentLoaded', () => {
