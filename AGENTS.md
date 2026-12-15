@@ -121,6 +121,7 @@ Before production deployment:
 - Short message style; language follows the dashboard EN/TH switch (default English); boss names are never translated.
 - Required Vercel env (Sensitive): `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `PUSH_TICK_SECRET`. Without them the feature reports disabled and sends nothing.
 
+- Game servers (owner 2026-12-15): an Admin device alerts only for the server page open on it. `routes/push.js` (`followOpenPage`) sets its `servers` to the viewed server whenever the app sends its prefs (every page open; a server switch reloads the page), so it costs no extra write. A Member or guest device alerts only for its login server (`lockPrefs`).
 ## Temporary Guest Access & Dual Language
 
 - Temporary Guest: Admin can issue time-limited guest access with auto-expiration (`expiresAt`), isolated to Member permissions only with a distinct purple `🎟️ GUEST` badge.

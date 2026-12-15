@@ -16,6 +16,18 @@ module.exports = function createPushRouter(getSessionData) {
         return data;
     }
 
+    // Game servers (owner 2026-12-15): an Admin device alerts for the server page that is open on
+    // it. The app sends its prefs on every page open (and a server switch reloads the page), so
+    // the device follows the page with no extra write. Member/guest devices stay locked to their
+    // login server in push.js.
+    function followOpenPage(req, data, prefs) {
+        if (!data || data.role !== 'admin') return prefs;
+        const pick = req.app && req.app.get('currentServerId');
+        const id = typeof pick === 'function' ? pick(req) : null;
+        if (!id) return prefs;
+        return { ...(prefs && typeof prefs === 'object' ? prefs : {}), servers: [String(id)] };
+    }
+
     function fail(res, result) {
         return res.status(result.status || 400).json({ success: false, message: result.message || 'Request failed' });
     }
@@ -34,7 +46,7 @@ module.exports = function createPushRouter(getSessionData) {
         const data = session(req, res);
         if (!data) return;
         if (!push.isConfigured()) return fail(res, { status: 503, message: 'Notifications are not configured' });
-        const result = await push.upsertSubscription(data, req.body?.subscription, req.body?.prefs, req.headers['user-agent']);
+        const result = await push.upsertSubscription(data, req.body?.subscription, followOpenPage(req, data, req.body?.prefs), req.headers['user-agent']);
         if (!result.ok) return fail(res, result);
         res.json({ success: true, prefs: result.prefs });
     });
@@ -42,7 +54,7 @@ module.exports = function createPushRouter(getSessionData) {
     router.put('/subscription', async (req, res) => {
         const data = session(req, res);
         if (!data) return;
-        const result = await push.updatePrefs(data, req.body?.endpoint, req.body?.prefs);
+        const result = await push.updatePrefs(data, req.body?.endpoint, followOpenPage(req, data, req.body?.prefs));
         if (!result.ok) return fail(res, result);
         res.json({ success: true, prefs: result.prefs });
     });

@@ -448,3 +448,31 @@ test('System Passwords on a server page saves that server\'s Member password, ne
         await send(base, 'DELETE', `/servers/${id}`, 'admin');
     });
 });
+
+test('push: an Admin device follows the server page open on it; Member/guest stay on their login server', async () => {
+    const express = require('express');
+    const createPushRouter = require('../server/routes/push');
+    const saved = [];
+    const original = push.updatePrefs;
+    push.updatePrefs = async (who, endpoint, prefs) => { saved.push({ role: who.role, prefs }); return { ok: true, prefs }; };
+    try {
+        let who = { role: 'admin' };
+        const app = express();
+        app.use(express.json());
+        app.set('currentServerId', (req) => req.headers['x-tracker-server'] || 'main');
+        app.use('/push', createPushRouter(() => who));
+        const srv = app.listen(0);
+        const base = `http://127.0.0.1:${srv.address().port}`;
+        const put = (serverId, prefs) => fetch(`${base}/push/subscription`, { method: 'PUT', headers: { 'Content-Type': 'application/json', 'x-tracker-server': serverId }, body: JSON.stringify({ endpoint: 'https://x', prefs }) });
+        await put('s7', { lang: 'th', servers: ['main', 's2'] });
+        await put('main', { lang: 'en' });
+        who = { role: 'member', server: 's2' };
+        await put('s7', { lang: 'en' });
+        srv.close();
+        assert.deepEqual(saved[0].prefs, { lang: 'th', servers: ['s7'] });
+        assert.deepEqual(saved[1].prefs.servers, ['main']);
+        assert.equal(saved[2].prefs.servers, undefined, 'member prefs untouched here (push.js locks them to s2)');
+    } finally {
+        push.updatePrefs = original;
+    }
+});

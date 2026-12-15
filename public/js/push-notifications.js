@@ -32,7 +32,7 @@
             events: 'Events',
             announcements: 'Admin announcements',
             servers: 'Servers to alert',
-            servers_note: 'Pick the game servers this device gets boss and event alerts for. The lists below are for the server you are viewing.',
+            servers_note: 'This device alerts for the server page open on it now: {name}. Open another server to switch.',
             invasion: 'Invasion bosses',
             invasion_list: 'Invasion bosses to alert',
             invasion_hidden: 'Invasion is hidden on the dashboard, so invasion alerts are paused. They resume when Admin shows it again.',
@@ -103,7 +103,7 @@
             events: 'กิจกรรม',
             announcements: 'ข้อความประกาศจาก Admin',
             servers: 'เซิร์ฟที่จะแจ้งเตือน',
-            servers_note: 'เลือกเซิร์ฟที่เครื่องนี้จะรับแจ้งเตือนบอสและกิจกรรม รายการด้านล่างเป็นของเซิร์ฟที่เปิดดูอยู่',
+            servers_note: 'เครื่องนี้แจ้งเตือนตามหน้าเซิร์ฟที่เปิดอยู่: {name} เปิดหน้าเซิร์ฟอื่นเพื่อเปลี่ยน',
             invasion: 'บอสอินเวชั่น',
             invasion_list: 'บอสอินเวชั่นที่จะเตือน',
             invasion_hidden: 'ตอนนี้ปิดการมองเห็นอินเวชั่นบนเว็บอยู่ จึงหยุดแจ้งเตือนบอสอินเวชั่นไว้ก่อน จะกลับมาเตือนเมื่อ Admin เปิดการมองเห็นอีกครั้ง',
@@ -456,12 +456,11 @@
             h('div', null, (config.leadChoices || []).map(n => toggleChip(tr('min', { n }), draft.leads.includes(n), (on) => {
                 draft.leads = on ? [...new Set([...draft.leads, n])] : draft.leads.filter(x => x !== n);
             }))),
+            // Admin: this device alerts for the server page that is open (set by the server on
+            // every page open). Member/guest: only their login server, so nothing to show.
             ...(items.servers.length > 1 ? [
                 h('h3', null, tr('servers')),
-                h('div', null, items.servers.map(server => toggleChip(server.name, draft.servers.includes(server.id), (on) => {
-                    draft.servers = on ? [...new Set([...draft.servers, server.id])] : draft.servers.filter(id => id !== server.id);
-                }))),
-                h('p', { class: 'pa-note' }, tr('servers_note'))
+                h('p', { class: 'pa-note' }, tr('servers_note', { name: (items.servers.find(s => s.id === window.__trackerServer) || items.servers[0] || {}).name || '' }))
             ] : []),
             switchRow(tr('at_spawn'), draft.atSpawn, (on) => { draft.atSpawn = on; }),
             switchRow(tr('admin_alerts'), draft.adminAlerts, (on) => { draft.adminAlerts = on; }),
