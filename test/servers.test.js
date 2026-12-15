@@ -476,3 +476,14 @@ test('push: an Admin device follows the server page open on it; Member/guest sta
         push.updatePrefs = original;
     }
 });
+
+test('push: the 🔔 status always returns complete prefs even when Firebase dropped empty lists', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'server', 'push.js'), 'utf8');
+    assert.match(src, /subscribed: true, prefs: recordPrefs\(record\)/);
+    const p = push.normalizePrefs({ lang: 'th', servers: ['s2'] }); // as read back: no mutedIds
+    assert.deepEqual(p.mutedIds, []);
+    assert.ok(Array.isArray(p.leads));
+    const ui = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'push-notifications.js'), 'utf8');
+    assert.match(ui, /Array\.isArray\(prefs\.mutedIds\)/);
+    assert.match(ui, /return renderPrefs\(\)/);
+});

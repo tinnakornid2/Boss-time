@@ -452,7 +452,9 @@ async function updatePrefs(session, endpoint, rawPrefs) {
 async function getStatus(endpoint) {
     await ensureLoaded();
     const record = subscriptions.get(subscriptionId(endpoint || ''));
-    return record ? { subscribed: true, prefs: record.prefs } : { subscribed: false, prefs: null };
+    // Firebase drops empty arrays (no muted bosses), so always send complete prefs: the 🔔 panel
+    // stayed on "Loading…" when mutedIds came back missing.
+    return record ? { subscribed: true, prefs: recordPrefs(record) } : { subscribed: false, prefs: null };
 }
 
 async function removeSubscription(endpoint) {

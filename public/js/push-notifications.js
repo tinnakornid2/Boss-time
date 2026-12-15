@@ -314,7 +314,8 @@
         } catch (_) {
             notice = { type: 'err', text: tr('error') };
         }
-        renderView();
+        // Never leave the panel on "Loading…": show the error instead.
+        try { await renderView(); } catch (_) { notice = { type: 'err', text: tr('error') }; render([guideLink()]); }
     }
 
     function render(children) {
@@ -358,7 +359,7 @@
                 guideLink()
             ]);
         }
-        renderPrefs();
+        return renderPrefs();
     }
 
     function renderGuide() {
@@ -442,7 +443,7 @@
     }
 
     async function renderPrefs() {
-        const draft = { ...prefs, leads: [...prefs.leads], mutedIds: [...prefs.mutedIds], servers: [...(Array.isArray(prefs.servers) ? prefs.servers : ['main'])] };
+        const draft = { ...prefs, leads: [...(Array.isArray(prefs.leads) ? prefs.leads : [])], mutedIds: [...(Array.isArray(prefs.mutedIds) ? prefs.mutedIds : [])], servers: [...(Array.isArray(prefs.servers) ? prefs.servers : ['main'])] };
         let items = { bosses: [], invasionBosses: [], events: [], hideInvasion: false, invasionLabel: '', servers: [] };
         try { items = await loadCatalog(); } catch (_) {}
         if (!modal || view !== 'main') return;
