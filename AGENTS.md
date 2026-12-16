@@ -56,6 +56,10 @@ Read this file completely before changing the project. This is a production boss
 - Any action that starts, restarts, advances, unsets, or resets a boss timer must clear `pre_spawned`, `pre_spawn_expires_at`, and `alerted_by` in the same boss update. This stops flashing immediately on every screen without adding timer-based Firebase traffic.
 - Keep sound queuing and event deduplication so rapid updates do not lose or duplicate sounds.
 - A Member can receive alerts but cannot initiate shared alerts.
+- A poll snapshot is the whole list: a boss or event missing from it (deleted, done or skipped today) is dropped from the page at once, so it never alerts at its old time.
+- Live events are judged fresh by the server clock, never the device clock.
+- Background tabs do not poll. Admin changes that carry no boss (delete, event edit/skip, resets, log import, invasion switch) add a `data_changed` live event, and announcements an `announcement` one (`urgent`, `resent_at`, `server_id`), in the same atomic write as the change. A hidden tab then reads `/poll` once, or plays the announcement sound. Never put a message or other private text in a live event: `tracker/liveEvent` is publicly readable. Timer writes add no such event.
+- Rift phone alert: the "spawned" push follows the moment PURPLE reported the run (`rift_hook_at`), so "PURPLE late by (sec)" cannot make it miss the tick window; the time shown stays the lobby time.
 
 ## Firebase quota and data safety
 

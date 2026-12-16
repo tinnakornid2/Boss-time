@@ -289,6 +289,22 @@ function addMissingEventCopies(store, serverId) {
     return missing.length;
 }
 
+// Put a live event in the cache and return the fields for the caller's own Firebase write, so a
+// change and its notice are always one atomic write. Never put private text in one: anybody can
+// read tracker/liveEvent (database.rules.json).
+// 'data_changed' tells tabs in the background, which do not poll, to read /poll once.
+function addLiveEvent(store, eventData) {
+    const now = Date.now();
+    const liveEvent = {
+        id: `${now}-${Math.random().toString(36).slice(2, 8)}`,
+        createdAt: now,
+        ...eventData
+    };
+    store.liveEvent = liveEvent;
+    store.recentLiveEvents = [...(store.recentLiveEvents || []), liveEvent].slice(-20);
+    return { liveEvent, recentLiveEvents: store.recentLiveEvents };
+}
+
 module.exports = {
     getThaiDateInfo,
     calculateNextEventSpawn,
@@ -517,9 +533,10 @@ module.exports = {
         const numId = Number(id);
         const idx = store.bosses.findIndex(b => b.id === numId);
         if (idx === -1) return false;
-        store.bosses.splice(idx, 1);
+        const [removed] = store.bosses.splice(idx, 1);
+        const live = addLiveEvent(store, { type: 'data_changed', server_id: removed.server_id || 'main' });
         save();
-        await firebase.syncAllBosses(store.bosses);
+        await firebase.syncAllBosses(store.bosses, live);
         googleSheets.mirrorMutation('sync_full', { store }, store.meta?.dataRevision, store.settings);
         return true;
     },
@@ -622,7 +639,8 @@ module.exports = {
         return added;
     },
 
-    async batchUpdateBosses(updaterFn) {
+    // `liveEvent`: Admin actions pass one so background tabs re-read their data (see addLiveEvent).
+    async batchUpdateBosses(updaterFn, { liveEvent = null } = {}) {
         const store = load();
         let changed = false;
         const firebaseChanges = {};
@@ -639,8 +657,9 @@ module.exports = {
             }
         }
         if (changed) {
+            const live = liveEvent ? addLiveEvent(store, liveEvent) : {};
             save();
-            await firebase.syncBossUpdates(firebaseChanges);
+            await firebase.syncBossUpdates(firebaseChanges, live);
             googleSheets.mirrorMutation('batch_update_bosses', { bosses: firebaseChanges }, store.meta?.dataRevision, store.settings);
         }
         return store.bosses;
@@ -755,8 +774,9 @@ module.exports = {
         }
         merged.next_spawn = calculateNextEventSpawn(merged, new Date());
         store.allEvents[idx] = merged;
+        const live = addLiveEvent(store, { type: 'data_changed', server_id: merged.server_id || 'main' });
         save();
-        await firebase.syncAllEvents(store.allEvents);
+        await firebase.syncAllEvents(store.allEvents, live);
         googleSheets.mirrorMutation('update_events', { events: store.allEvents }, store.meta?.dataRevision, store.settings);
         return store.allEvents[idx];
     },
@@ -767,9 +787,10 @@ module.exports = {
         if (!store.allEvents) return false;
         const idx = store.allEvents.findIndex(e => e.id === numId);
         if (idx === -1) return false;
-        store.allEvents.splice(idx, 1);
+        const [removed] = store.allEvents.splice(idx, 1);
+        const live = addLiveEvent(store, { type: 'data_changed', server_id: removed.server_id || 'main' });
         save();
-        await firebase.syncAllEvents(store.allEvents);
+        await firebase.syncAllEvents(store.allEvents, live);
         googleSheets.mirrorMutation('update_events', { events: store.allEvents }, store.meta?.dataRevision, store.settings);
         return true;
     },
@@ -801,19 +822,13 @@ module.exports = {
 
     async publishLiveEvent(eventData) {
         const store = load();
-        const liveEvent = {
-            id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-            createdAt: Date.now(),
-            ...eventData
-        };
-        store.liveEvent = liveEvent;
-        store.recentLiveEvents = [...(store.recentLiveEvents || []), liveEvent].slice(-20);
+        const { liveEvent } = addLiveEvent(store, eventData);
         save();
         await firebase.syncLiveEvent(liveEvent, store.recentLiveEvents);
         return liveEvent;
     },
 
-    async updateSettings(updates) {
+    async updateSettings(updates, { liveEvent = null } = {}) {
         // Never write settings from the bundled seed: until this instance has loaded the cloud
         // snapshot its cached settings still hold store.json's passwords.
         if (firebase.isReady() && !hasCloudSnapshot) {
@@ -829,11 +844,12 @@ module.exports = {
             ...store.settings,
             ...updates
         };
+        const live = liveEvent ? addLiveEvent(store, liveEvent) : {};
         save();
         if (updates.googleSheets) {
             googleSheets.saveLocalConfig(updates.googleSheets);
         }
-        await firebase.syncSettingsUpdates(updates);
+        await firebase.syncSettingsUpdates(updates, live);
         googleSheets.mirrorMutation('update_settings', { settings: store.settings }, store.meta?.dataRevision, store.settings);
         return store.settings;
     },

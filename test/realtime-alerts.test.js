@@ -525,12 +525,14 @@ test('double-click pre-spawn sound has exactly one owner and plays once per live
     assert.ok(!bundle.includes('if(document.visibilityState==="hidden"||i==="off"||e)return;const f=i==="ultraman"?"/ultraman.mp3":"/pop2.mp3";'));
     assert.ok(bundle.includes('return;const f=i==="ultraman"?"/ultraman.mp3":"/pop2.mp3";'));
 
-    const block = alerts.slice(alerts.indexOf("event.type === 'boss_pre_spawn_started'"), alerts.indexOf("event.type === 'boss_pre_spawn_cleared'"));
+    const block = alerts.slice(alerts.indexOf("event.type === 'boss_pre_spawn_started'"), alerts.indexOf("event.type === 'announcement'"));
     assert.match(block, /playSound\(soundPath\(sharedSoundKey\('double_click'\) \|\| preSpawnSoundKey\(\)/);
     assert.doesNotMatch(block, /hasFocus|visibilityState|electronAPI/);
     assert.match(block, /setting\('muted', false\) !== true/);
     // Dedup by event id happens before any sound.
-    assert.ok(alerts.indexOf('if (state.seenEventIds.has(event.id)) return;') < alerts.indexOf("event.type === 'boss_pre_spawn_started'"));
+    assert.match(alerts, /const alreadySeen = state\.seenEventIds\.has\(event\.id\);/);
+    assert.ok(alerts.indexOf('if (alreadySeen) return;') > 0);
+    assert.ok(alerts.indexOf('if (alreadySeen) return;') < alerts.indexOf("event.type === 'boss_pre_spawn_started'"));
 
     const fnSource = alerts.match(/function preSpawnSoundKey\(\) \{[\s\S]*?\n    \}/)[0];
     const store = new Map();

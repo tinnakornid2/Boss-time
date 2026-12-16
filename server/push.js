@@ -193,6 +193,17 @@ function effectiveBossSpawnMs(boss, nowMs, calculateBossAutoAdvance) {
     return spawnMs;
 }
 
+// A rift opened by PURPLE: "PURPLE late by (sec)" puts its lobby time in the past, where the
+// one-minute window of the tick never finds it. The "spawned" alert follows the moment PURPLE
+// reported this run; the time in the message stays the lobby time.
+function riftOpenedMs(boss) {
+    const lobbyMs = new Date(boss.next_spawn).getTime();
+    if (boss.kind !== 'rift' || !boss.rift_confirmed) return null;
+    const reported = new Date(boss.rift_hook_at || 0).getTime();
+    const reportedLobby = new Date(boss.rift_hook_lobby_at || 0).getTime();
+    return reported > lobbyMs && Math.abs(reportedLobby - lobbyMs) < 1000 ? reported : null;
+}
+
 // Flatten bosses and events into alertable items with an effective spawn time.
 function collectItems({ bosses = [], events = [], hideInvasion = false, invasionLabel = '', servers = null, nowMs, calculateBossAutoAdvance }) {
     const items = [];
@@ -202,10 +213,12 @@ function collectItems({ bosses = [], events = [], hideInvasion = false, invasion
         const server = serverOfItem(servers, boss);
         if (server === false) continue;
         if (boss.is_invasion && (server ? server.hideInvasionBosses : hideInvasion)) continue;
-        const spawnMs = effectiveBossSpawnMs(boss, nowMs, calculateBossAutoAdvance);
+        const openedMs = riftOpenedMs(boss);
+        // A lobby that PURPLE reported more than five minutes late is not stale.
+        const spawnMs = openedMs ? new Date(boss.next_spawn).getTime() : effectiveBossSpawnMs(boss, nowMs, calculateBossAutoAdvance);
         if (spawnMs === null) continue;
         const label = server ? serverLabel(server, boss) : invasionLabelOf(boss, invasionLabel);
-        items.push({ key: `boss_${boss.id}`, kind: 'boss', id: boss.id, invasion: Boolean(boss.is_invasion), ...(server ? { server: server.id } : {}), label, name: String(boss.name || ''), location: String(boss.location || ''), spawnMs });
+        items.push({ key: `boss_${boss.id}`, kind: 'boss', id: boss.id, invasion: Boolean(boss.is_invasion), ...(server ? { server: server.id } : {}), label, name: String(boss.name || ''), location: String(boss.location || ''), spawnMs, ...(openedMs ? { spawnAlertMs: openedMs } : {}) });
     }
     for (const event of events) {
         if (!event || !event.next_spawn || event.pinned_alive || event.post_maintenance) continue;
@@ -260,7 +273,8 @@ function dueAlertsForPrefs(prefs, items, windowStart, windowEnd) {
             const at = item.spawnMs - lead * 60000;
             if (at > windowStart && at <= windowEnd) add(item, 'pre', lead);
         }
-        if (prefs.atSpawn && item.spawnMs > windowStart && item.spawnMs <= windowEnd) add(item, 'spawn', 0);
+        const spawnAt = item.spawnAlertMs || item.spawnMs;
+        if (prefs.atSpawn && spawnAt > windowStart && spawnAt <= windowEnd) add(item, 'spawn', 0);
     }
     return [...groups.values()].map(group => ({
         ...group,

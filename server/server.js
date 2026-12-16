@@ -2099,10 +2099,24 @@ function serverSettingOf(server, key) {
     return Servers.serverSetting(db.getSettings(), server.id, key) || null;
 }
 
-async function setServerSetting(server, key, value) {
+// Live event without a text or a name: background tabs of that server (or of every server) read
+// /poll once. Open tabs poll anyway.
+function dataChanged(server) {
+    return { type: 'data_changed', ...(server ? { server_id: server.id } : {}) };
+}
+
+async function setServerSetting(server, key, value, options) {
     if (server.main && key === 'savedMaintenanceEndTime') return db.setSavedMaintenanceEndTime(value);
     const update = Servers.serverSettingsUpdate(db.getSettings(), server.id, { [key]: value });
-    if (update) await db.updateSettings(update);
+    if (update) await db.updateSettings(update, options);
+}
+
+// Announcements go out with a live event in the same write, so a tab in the background hears them
+// too. The event never carries the text: tracker/liveEvent is publicly readable.
+function saveAnnouncement(server, announcement) {
+    return setServerSetting(server, 'announcement', announcement, {
+        liveEvent: { type: 'announcement', server_id: server.id, urgent: Boolean(announcement.urgent), resent_at: announcement.resent_at }
+    });
 }
 
 // Live events of another server's bosses or events are not sent to this page.
@@ -2114,6 +2128,7 @@ function liveEventFor(event, server) {
         const boss = db.getBoss(event.bossId);
         if (boss && !Servers.inServer(boss, server.id)) return null;
     }
+    if (!item && event.server_id && event.server_id !== server.id) return null;
     return event;
 }
 
@@ -2521,7 +2536,7 @@ app.post('/api/report/after-log', async (req, res) => {
             if (!boss.is_invasion) return null; // never touch normal bosses
             cleared++;
             return { ...INVASION_RESET_FIELDS };
-        });
+        }, { liveEvent: dataChanged() });
         return res.json({ success: true, hidden: true, cleared });
     } catch (e) {
         console.error('[Report] after-log reset failed:', e?.message || e);
@@ -2686,7 +2701,7 @@ app.post('/api/report/log/import', requireMainAdmin, async (req, res) => {
         if (!updates) return null;
         const caughtUp = db.calculateBossAutoAdvance({ ...boss, ...updates }, now);
         return caughtUp ? { ...updates, ...caughtUp, auto_advanced: true } : updates;
-    });
+    }, { liveEvent: dataChanged() });
     res.json({ success: true, imported: plan.size, skipped });
 });
 
@@ -3163,7 +3178,7 @@ app.delete('/bosses/:id', requireAdmin, async (req, res) => {
 async function updateServerInvasion(req, fields) {
     const settings = db.getSettings();
     const update = Servers.invasionSettingsUpdate(settings, currentServer(req).id, fields);
-    if (update) await db.updateSettings(update);
+    if (update) await db.updateSettings(update, { liveEvent: dataChanged(currentServer(req)) });
 }
 
 // ---------- Game servers: Admin adds, edits and deletes (owner 2026-12-14) ----------
@@ -3353,7 +3368,7 @@ app.post('/bosses/reset-invasion-kill-times', requireAdmin, async (req, res) => 
             };
         }
         return null;
-    });
+    }, { liveEvent: dataChanged(server) });
     return respondInertiaOrRedirect(req, res, '/');
 });
 
@@ -3394,7 +3409,7 @@ app.post('/bosses/apply-reset-boss-time', requireAdmin, async (req, res) => {
                 };
             }
             return null;
-        });
+        }, { liveEvent: dataChanged(server) });
         await setServerSetting(currentServer(req), 'savedMaintenanceEndTime', savedTimeStr);
     }
     return respondInertiaOrRedirect(req, res, '/');
@@ -3426,7 +3441,7 @@ app.post('/bosses/post-maintenance-mode', requireAdmin, async (req, res) => {
             return { post_maintenance: true };
         }
         return null;
-    });
+    }, { liveEvent: dataChanged(server) });
     return respondInertiaOrRedirect(req, res, '/');
 });
 
@@ -3438,7 +3453,7 @@ app.post('/bosses/cancel-maintenance-mode', requireAdmin, async (req, res) => {
             return { post_maintenance: false };
         }
         return null;
-    });
+    }, { liveEvent: dataChanged(server) });
     await setServerSetting(currentServer(req), 'savedMaintenanceEndTime', null);
     return respondInertiaOrRedirect(req, res, '/');
 });
@@ -3460,7 +3475,7 @@ app.post('/bosses/reset-maintenance-kill-times', requireAdmin, async (req, res) 
             };
         }
         return null;
-    });
+    }, { liveEvent: dataChanged(server) });
     await setServerSetting(currentServer(req), 'savedMaintenanceEndTime', null);
     return respondInertiaOrRedirect(req, res, '/');
 });
@@ -3571,7 +3586,8 @@ app.post('/announcement', requireAdmin, async (req, res) => {
         }
     }
     const server = currentServer(req);
-    await setServerSetting(server, 'announcement', announcementObj);
+    if (announcementObj) await saveAnnouncement(server, announcementObj);
+    else await setServerSetting(server, 'announcement', null);
     if (announcementObj) await push.sendAnnouncement(announcementObj, { server }).catch(() => {});
     if (req.headers.accept && req.headers.accept.includes('application/json') && !req.headers['x-inertia']) {
         return res.json({ ok: true, announcement: announcementObj });
@@ -3592,7 +3608,7 @@ app.post('/announcement/resend', requireAdmin, async (req, res) => {
     const current = serverSettingOf(server, 'announcement');
     if (current) {
         const resent = { ...current, resent_at: new Date().toISOString() };
-        await setServerSetting(server, 'announcement', resent);
+        await saveAnnouncement(server, resent);
         await push.sendAnnouncement(resent, { server }).catch(() => {});
     }
     if (req.headers.accept && req.headers.accept.includes('application/json') && !req.headers['x-inertia']) {

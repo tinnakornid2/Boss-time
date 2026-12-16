@@ -357,7 +357,7 @@ async function syncBoss(bossIndex, bossData) {
 }
 
 // Update only the changed array positions in one RTDB request.
-async function syncBossUpdates(changes) {
+async function syncBossUpdates(changes, extra = {}) {
     if (!isReady()) return false;
     try {
         const payload = {};
@@ -365,7 +365,7 @@ async function syncBossUpdates(changes) {
             payload[`bosses/${index}`] = boss;
         }
         if (Object.keys(payload).length === 0) return true;
-        await dbRef.update(revisionUpdate(payload));
+        await dbRef.update(revisionUpdate({ ...payload, ...extra }));
         recordFirebaseSuccess();
         return true;
     } catch (e) {
@@ -423,10 +423,10 @@ async function syncLiveEvent(liveEvent, recentLiveEvents) {
 }
 
 // Sync entire bosses list
-async function syncAllBosses(bosses) {
+async function syncAllBosses(bosses, extra = {}) {
     if (!isReady()) return false;
     try {
-        await dbRef.update(revisionUpdate({ bosses }));
+        await dbRef.update(revisionUpdate({ bosses, ...extra }));
         recordFirebaseSuccess();
         return true;
     } catch (e) {
@@ -467,10 +467,10 @@ async function transactionBosses(transform) {
 }
 
 // Sync events
-async function syncAllEvents(allEvents) {
+async function syncAllEvents(allEvents, extra = {}) {
     if (!isReady()) return false;
     try {
-        await dbRef.update(revisionUpdate({ allEvents }));
+        await dbRef.update(revisionUpdate({ allEvents, ...extra }));
         recordFirebaseSuccess();
         return true;
     } catch (e) {
@@ -516,13 +516,13 @@ function settingsUpdatePayload(updates) {
     return payload;
 }
 
-// Sync only the changed settings keys
-async function syncSettingsUpdates(updates) {
+// Sync only the changed settings keys. `extra` carries a live event in the same atomic write.
+async function syncSettingsUpdates(updates, extra = {}) {
     if (!isReady()) return false;
     const payload = settingsUpdatePayload(updates);
     if (Object.keys(payload).length === 0) return true;
     try {
-        await dbRef.update(revisionUpdate(payload));
+        await dbRef.update(revisionUpdate({ ...payload, ...extra }));
         recordFirebaseSuccess();
         return true;
     } catch (e) {

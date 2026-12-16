@@ -197,7 +197,7 @@ test('the dashboard loads the server switcher before the dashboard bundle and li
     const html = fs.readFileSync(path.join(__dirname, '..', 'server', 'server.js'), 'utf8');
     assert.ok(html.indexOf('/js/server-switcher.js') < html.indexOf('/js/realtime-alerts.js'));
     const alerts = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'realtime-alerts.js'), 'utf8');
-    assert.match(alerts, /if \(isOtherServer\(event\.boss\) \|\| isOtherServer\(event\.event\)\)/);
+    assert.match(alerts, /if \(isOtherServer\(event\.boss\) \|\| isOtherServer\(event\.event\) \|\| \(event\.server_id && isOtherServer\(event\)\)\)/);
 });
 
 // ---------- every shared setting is per server (owner 2026-12-14: "แยกทั้งหมด") ----------

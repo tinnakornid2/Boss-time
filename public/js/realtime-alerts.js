@@ -146,7 +146,10 @@
         announcement: (urgent) => {
             const key = sharedSoundKey(urgent ? 'urgent' : 'announcement');
             return key ? soundPath(key, null) : null;
-        }
+        },
+        // True when this tab already played this announcement while it was in the background, so the
+        // dashboard does not play it again on return (scripts/patch-dashboard-announcement.js).
+        alreadyHeard: (resentAt) => Boolean(resentAt) && state.heardAnnouncementAt === String(resentAt)
     };
 
     const I18N = {
@@ -1587,13 +1590,16 @@ function ensureDownloadAppButton() {
             const id = item.server_id && item.server_id !== 'main' ? String(item.server_id) : 'main';
             return id !== current;
         };
-        if (isOtherServer(event.boss) || isOtherServer(event.event)) {
+        if (isOtherServer(event.boss) || isOtherServer(event.event) || (event.server_id && isOtherServer(event))) {
             state.seenEventIds.add(event.id);
             return;
         }
         // /poll already contains the authoritative boss and event arrays. An
         // older notification must not replace a newer row (including its color).
-        if (!fromFullSnapshot && event.boss) {
+        // A handled event is never applied again: the background fallback re-reads the last 20, and
+        // an old one would bring back a boss that was deleted since.
+        const alreadySeen = state.seenEventIds.has(event.id);
+        if (!fromFullSnapshot && !alreadySeen && event.boss) {
             const id = Number(event.boss.id);
             const current = state.bosses.get(id);
             const incomingTime = Date.parse(event.boss.updated_at || '');
@@ -1613,7 +1619,7 @@ function ensureDownloadAppButton() {
                 state.bosses.set(id, incomingBoss);
             }
         }
-        if (!fromFullSnapshot && event.event) {
+        if (!fromFullSnapshot && !alreadySeen && event.event) {
             const id = Number(event.event.id);
             const current = state.events.get(id);
             const incomingTime = Date.parse(event.event.updated_at || '');
@@ -1628,8 +1634,9 @@ function ensureDownloadAppButton() {
                 state.events.set(id, incomingEvent);
             }
         }
-        if (state.seenEventIds.has(event.id)) return;
-        const fresh = Math.abs(Date.now() - Number(event.createdAt || 0)) < 45000;
+        if (alreadySeen) return;
+        // Server clock, like every other timer here: a device clock that is wrong must not drop alerts.
+        const fresh = Math.abs(Date.now() + state.serverOffset - Number(event.createdAt || 0)) < 45000;
         state.lastEventId = event.id;
         state.seenEventIds.add(event.id);
         if (state.seenEventIds.size > 100) state.seenEventIds.delete(state.seenEventIds.values().next().value);
@@ -1698,6 +1705,17 @@ function ensureDownloadAppButton() {
                     }
                 );
             }
+        } else if (event.type === 'announcement') {
+            // Only a tab in the background plays it here: it does not poll. An open tab leaves it to
+            // the dashboard, which also skips the one already heard (alreadyHeard above).
+            if (!initial && fresh && document.visibilityState === 'hidden') {
+                state.heardAnnouncementAt = String(event.resent_at || '');
+                if (setting('muted', false) !== true) {
+                    playSound(window.BossTrackerSharedSounds.announcement(event.urgent) || (event.urgent ? '/call.mp3' : '/notification.mp3'));
+                }
+            }
+        } else if (event.type === 'data_changed') {
+            if (!initial && !fromFullSnapshot) refreshHiddenPage(event.id);
         } else if (event.type === 'boss_pre_spawn_cleared') {
             removeTargetNotice(`boss_${event.bossId}`);
             reconcileBossRows();
@@ -1706,6 +1724,37 @@ function ensureDownloadAppButton() {
                 removeTargetNotice(`boss_${event.bossId}`);
             }
             reconcileBossRows();
+        }
+    }
+
+    // Deleted or skipped items, resets and the invasion switch carry no boss or event, and a tab in
+    // the background does not poll, so it would keep alerting at the old times. It reads /poll once
+    // per such Admin action (never on a timer), after a short random wait so that many tabs do not
+    // hit the server together. Another server instance may not have the change yet: one retry.
+    function refreshHiddenPage(eventId, retry = true) {
+        clearTimeout(state.hiddenRefreshTimer);
+        state.hiddenRefreshTimer = setTimeout(async () => {
+            if (document.visibilityState !== 'hidden') return;
+            let done = false;
+            try {
+                pollSaver?.invalidate();
+                const response = await window.fetch('/poll');
+                const data = response.ok ? await response.json() : null;
+                done = (data?.recentLiveEvents || []).some(event => event.id === eventId);
+            } catch (_) {}
+            if (!done && retry) refreshHiddenPage(eventId, false);
+        }, (retry ? 1000 : 5000) + Math.random() * 2000);
+    }
+
+    // The snapshot is the whole list: a boss or event missing from it was deleted, or the event was
+    // done or skipped today. Forget it, or its alert would still fire at the old time.
+    function forgetMissing(map, list, kind) {
+        if (!Array.isArray(list)) return;
+        const ids = new Set(list.map(item => Number(item.id)));
+        for (const id of map.keys()) {
+            if (ids.has(id)) continue;
+            map.delete(id);
+            removeTargetNotice(`${kind}_${id}`);
         }
     }
 
@@ -1737,6 +1786,8 @@ function ensureDownloadAppButton() {
                 return;
             }
         }
+        forgetMissing(state.bosses, data.bosses, 'boss');
+        forgetMissing(state.events, data.events, 'event');
         for (const boss of data.bosses || []) {
             const id = Number(boss.id);
             const current = state.bosses.get(id);

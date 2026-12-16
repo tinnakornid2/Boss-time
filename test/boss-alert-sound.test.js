@@ -111,7 +111,7 @@ test('double-click and announcements play the shared sound when Admin set one, e
     assert.match(src, /if \(data\.sharedSounds !== undefined\) state\.sharedSounds = data\.sharedSounds;/);
     const dir = path.join(__dirname, '../public/build/assets');
     const bundle = fs.readFileSync(path.join(dir, fs.readdirSync(dir).find(n => /^dashboard-.*\.js$/.test(n))), 'utf8');
-    const m = bundle.match(/const Hc=M\.useCallback\((P=>\{const sv=window\.BossTrackerSharedSounds\?\.announcement\?\.\(P\),X=sv\?new Audio\(sv\):P\?Bc\.current:Uc\.current;q\|\|!X\|\|\(X\.volume=te,X\.currentTime=0,X\.play\(\)\.catch\(\(\)=>\{\}\)\)\})/);
+    const m = bundle.match(/const Hc=M\.useCallback\((\(P,at\)=>\{if\(window\.BossTrackerSharedSounds\?\.alreadyHeard\?\.\(at\)\)return;const sv=window\.BossTrackerSharedSounds\?\.announcement\?\.\(P\),X=sv\?new Audio\(sv\):P\?Bc\.current:Uc\.current;q\|\|!X\|\|\(X\.volume=te,X\.currentTime=0,X\.play\(\)\.catch\(\(\)=>\{\}\)\)\})/);
     assert.ok(m, 'announcement player patched once');
     const played = [];
     class FakeAudio { constructor(src) { this.src = src; } play() { played.push(this.src); return Promise.resolve(); } }
