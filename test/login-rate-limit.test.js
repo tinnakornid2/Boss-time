@@ -6,7 +6,7 @@ const app = require('../server/server');
 test('Login limiter blocks after 10 failed attempts and counts only failures', async () => {
     const server = app.listen(0);
     const { port } = server.address();
-    const post = (password) => fetch(`http://127.0.0.1:${port}/api/auth/login`, {
+    const post = (password) => fetch(`http://127.0.0.1:${port}/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username: 'admin', password })

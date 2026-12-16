@@ -2,6 +2,8 @@ const http = require('http');
 const path = require('path');
 const express = require('express');
 const crypto = require('crypto');
+require('./async-errors'); // before any route: a failed async route must answer, not hang
+const { fingerprint } = require('./private-settings');
 const { pollReply } = require('./poll-payload');
 const dns = require('dns');
 
@@ -87,19 +89,18 @@ function sessionSecret() {
 // server ends it like any password change.
 function getPasswordFingerprint(role, guestId = null, serverId = null) {
     const settings = db.getSettings() || {};
+    // Running from the Google Sheets copy: it holds no password hashes, only these fingerprints.
+    const backupChecks = db.isBackupSnapshot() ? (settings.sessionChecks || {}) : null;
     if (serverId && serverId !== 'main' && role !== 'guest') {
+        if (backupChecks) return backupChecks[`${role}:${serverId}`] || null;
         const entry = Servers.rawServers(settings)[serverId];
         const raw = entry && role === 'member' ? entry.memberPasswordHash : null;
         if (!raw) return null;
-        return crypto.createHash('sha256').update(`${role}:${serverId}:${raw}`).digest('hex').slice(0, 16);
+        return fingerprint(`${role}:${serverId}`, raw);
     }
-    if (role === 'admin') {
-        const raw = settings.adminPasswordHash || settings.adminPassword || '';
-        return crypto.createHash('sha256').update(`admin:${raw}`).digest('hex').slice(0, 16);
-    }
-    if (role === 'member') {
-        const raw = settings.memberPasswordHash || settings.memberPassword || '';
-        return crypto.createHash('sha256').update(`member:${raw}`).digest('hex').slice(0, 16);
+    if (role === 'admin' || role === 'member') {
+        if (backupChecks) return backupChecks[role] || null;
+        return fingerprint(role, settings[`${role}PasswordHash`] || settings[`${role}Password`] || '');
     }
     if (role === 'guest') {
         const tempPasswords = settings.temporaryPasswords || [];
@@ -108,7 +109,7 @@ function getPasswordFingerprint(role, guestId = null, serverId = null) {
         if (new Date(entry.expiresAt).getTime() <= Date.now()) return null;
         if ((entry.server_id || null) !== (serverId && serverId !== 'main' ? serverId : null)) return null;
         const raw = entry.passwordHash || entry.password || '';
-        return crypto.createHash('sha256').update(`guest:${entry.id}:${raw}`).digest('hex').slice(0, 16);
+        return fingerprint(`guest:${entry.id}`, raw);
     }
     return null;
 }
@@ -207,7 +208,12 @@ app.use((req, res, next) => {
         header.split(';').forEach(c => {
             const parts = c.trim().split('=');
             if (parts[0]) {
-                req.cookies[parts[0]] = decodeURIComponent(parts.slice(1).join('=') || '');
+                const value = parts.slice(1).join('=') || '';
+                try {
+                    req.cookies[parts[0]] = decodeURIComponent(value);
+                } catch (_) {
+                    req.cookies[parts[0]] = value; // not ours: never refuse the page for it
+                }
             }
         });
     }
@@ -257,6 +263,9 @@ app.use(async (req, res, next) => {
             return res.status(503).json({ success: false, notReady: true, message: 'Server is starting. Try again in a few seconds. / ระบบกำลังเริ่มต้น กรุณาลองใหม่ในไม่กี่วินาที' });
         }
     }
+    db.keepListening();
+    // A change is worked out from the cache, so the cache must be current first.
+    if (isCloudWriteRequest(req) && !(await db.catchUp())) return next(Object.assign(new Error('Firebase did not answer'), { code: 'CLOUD_WRITE_FAILED' }));
     next();
 });
 
@@ -267,7 +276,6 @@ function isCloudWriteRequest(req) {
 
 // Mount REST API
 app.use('/api/v1', requireSession, requireSameOrigin, require('./routes/api'));
-app.use('/api/auth', limitLogin, require('./routes/auth').router);
 app.use('/api/settings', requireSession, requireSameOrigin, require('./routes/settings'));
 
 // Helper: Escape HTML for data-page attribute
@@ -2307,9 +2315,10 @@ app.post('/login', limitLogin, async (req, res) => {
             await db.ensureCloudDataReady();
         } catch (_) {}
     }
-    const { name, username, password } = req.body;
-    const user = (name || username || '').trim().toLowerCase();
-    const pass = (password || '').trim();
+    const { name, username, password } = req.body || {};
+    const text = value => (typeof value === 'string' ? value.trim() : '');
+    const user = (text(name) || text(username)).toLowerCase();
+    const pass = text(password);
     const settings = db.getSettings();
     // Without the cloud snapshot, settings are the bundled store.json: checking passwords
     // against them would accept old passwords and reject the current ones.
@@ -2365,6 +2374,8 @@ app.post('/login', limitLogin, async (req, res) => {
         }
     } else if (cloudNotReady) {
         errorMessage = 'ระบบกำลังเริ่มต้น กรุณาลองใหม่ในไม่กี่วินาที (Server is starting, try again)';
+    } else if (db.isBackupSnapshot()) {
+        errorMessage = 'ฐานข้อมูลหลักขัดข้องชั่วคราว ตอนนี้ดูได้เฉพาะเครื่องที่ล็อกอินไว้แล้ว (Database is down: only devices already logged in can view)';
     } else {
         errorMessage = 'รหัสผ่านไม่ถูกต้อง';
     }
@@ -3210,12 +3221,14 @@ function serversReply(req, res, extra = {}) {
 
 // Is this password already someone's login? Every login password must be different, because
 // the login page finds the role and the server from the password alone.
-function passwordInUse(pass, settings, except = {}) {
-    if (verifyPassword(pass, settings.adminPassword, settings.adminPasswordHash)) return true;
-    if (verifyPassword(pass, settings.memberPassword, settings.memberPasswordHash)) return true;
+// `except` lists the logins being replaced by this same request: [{ server, role }].
+function passwordInUse(pass, settings, except = []) {
+    const replaced = (server, role) => [].concat(except).some(e => e.server === server && e.role === role);
+    if (!replaced('main', 'admin') && verifyPassword(pass, settings.adminPassword, settings.adminPasswordHash)) return true;
+    if (!replaced('main', 'member') && verifyPassword(pass, settings.memberPassword, settings.memberPasswordHash)) return true;
     for (const [id, entry] of Object.entries(Servers.rawServers(settings))) {
         for (const role of ['admin', 'member']) {
-            if (id === except.server && role === except.role) continue;
+            if (replaced(id, role)) continue;
             const hash = entry[`${role}PasswordHash`];
             if (hash && verifyPassword(pass, null, hash)) return true;
         }
@@ -3697,6 +3710,25 @@ app.get(['/admin', '/admin/passwords', '/admin/password', '/passwords'], (req, r
 });
 app.all(['/settings/appearance', '/settings/password', '/settings/profile'], (req, res) => {
     return respondInertiaOrRedirect(req, res, '/');
+});
+
+// Every failed request ends here, so it always gets an answer.
+const SAVE_ERRORS = {
+    CLOUD_WRITE_FAILED: 'ยังไม่ได้บันทึก: ติดต่อฐานข้อมูลไม่ได้ กรุณาลองใหม่อีกครั้ง / Not saved: the database did not answer. Try again.',
+    BACKUP_READ_ONLY: 'ยังไม่ได้บันทึก: ฐานข้อมูลหลักขัดข้อง ตอนนี้ดูได้อย่างเดียว / Not saved: the database is down, view only for now.',
+    CLOUD_NOT_READY: 'ยังไม่ได้บันทึก: ระบบกำลังเริ่มต้น กรุณาลองใหม่ในไม่กี่วินาที / Not saved: the server is starting. Try again in a few seconds.'
+};
+app.use((err, req, res, next) => {
+    if (res.headersSent) return next(err);
+    const notSaved = SAVE_ERRORS[err.code];
+    const status = notSaved ? 503 : (err.status >= 400 && err.status < 500 ? err.status : 500);
+    if (status >= 500) console.error(`[Error] ${req.method} ${req.path}:`, err.code || err.message);
+    const message = notSaved || (status < 500 ? 'คำขอไม่ถูกต้อง / Bad request' : 'ระบบขัดข้อง กรุณาลองใหม่ / Something went wrong. Try again.');
+    res.status(status).set('Cache-Control', 'no-store');
+    // The dashboard (Inertia) shows a page reply in a pop-up, which is how Admin sees that the save failed.
+    const wantsPage = req.headers['x-inertia'] || String(req.headers.accept || '').includes('text/html');
+    if (!wantsPage) return res.json({ success: false, notSaved: Boolean(notSaved), message, error: message });
+    res.type('html').send(`<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Boss Tracker</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#09090b;color:#fff;font-family:system-ui}main{max-width:420px;padding:24px;text-align:center;line-height:1.7}strong{color:#fbbf24}</style></head><body><main><strong>⚠️</strong><p>${escapeHtml(message)}</p></main></body></html>`);
 });
 
 // Start Server with auto port retry

@@ -566,10 +566,20 @@ function applyHotkeys() {
         console.warn('Failed to register HUD visibility hotkey:', e);
     }
 
-    // Ctrl+R and F5 for refreshing/updating windows
-    globalShortcut.register('CommandOrControl+R', reloadAllWindows);
-    globalShortcut.register('F5', reloadAllWindows);
 }
+
+// F5 and Ctrl+R reload the app only while one of its own windows has the keyboard. As global
+// shortcuts they took the keys away from the game and the browser.
+app.on('web-contents-created', (_, contents) => {
+    contents.on('before-input-event', (event, input) => {
+        if (input.type !== 'keyDown' || input.alt || input.shift) return;
+        const key = String(input.key).toLowerCase();
+        const isReload = (key === 'f5' && !input.control && !input.meta) || (input.code === 'KeyR' && (input.control || input.meta));
+        if (!isReload) return;
+        event.preventDefault();
+        if (!input.isAutoRepeat) reloadAllWindows();
+    });
+});
 
 app.whenReady().then(() => {
     createMainWindow();
@@ -1078,23 +1088,40 @@ async function checkForUpdates(manual = false) {
     }
 }
 
+const DOWNLOAD_STALL_MS = 30 * 1000;
+
+// Rejects on every way a download can end early (lost connection, no data for 30 seconds, a file
+// shorter than announced), so the update button becomes usable again instead of hanging.
 function downloadFileWithRedirects(url, destPath, onProgress) {
     return new Promise((resolve, reject) => {
-        function get(urlToFetch, redirectCount = 0) {
-            if (redirectCount > 5) return reject(new Error('Too many redirects'));
+        let settled = false;
+        let fileStream = null;
+        const fail = (err) => {
+            if (settled) return;
+            settled = true;
+            const cleanUp = () => fs.unlink(destPath, () => reject(err));
+            if (!fileStream || fileStream.closed) return cleanUp();
+            fileStream.once('close', cleanUp);
+            fileStream.destroy();
+        };
 
-            https.get(urlToFetch, { headers: { 'User-Agent': 'BossTracker-Desktop-App' } }, (res) => {
+        function get(urlToFetch, redirectCount = 0) {
+            if (redirectCount > 5) return fail(new Error('Too many redirects'));
+
+            const req = https.get(urlToFetch, { headers: { 'User-Agent': 'BossTracker-Desktop-App' } }, (res) => {
                 if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-                    return get(res.headers.location, redirectCount + 1);
+                    res.resume();
+                    return get(new URL(res.headers.location, urlToFetch).href, redirectCount + 1);
                 }
                 if (res.statusCode !== 200) {
-                    return reject(new Error(`Failed to download: HTTP ${res.statusCode}`));
+                    res.resume();
+                    return fail(new Error(`Failed to download: HTTP ${res.statusCode}`));
                 }
 
                 const totalBytes = parseInt(res.headers['content-length'] || '0', 10);
                 let receivedBytes = 0;
                 let lastLoggedMb = 0;
-                const fileStream = fs.createWriteStream(destPath);
+                fileStream = fs.createWriteStream(destPath);
 
                 res.on('data', (chunk) => {
                     receivedBytes += chunk.length;
@@ -1110,21 +1137,19 @@ function downloadFileWithRedirects(url, destPath, onProgress) {
                         }
                     }
                 });
-
+                res.on('error', fail);
+                res.on('close', () => { if (!res.complete) fail(new Error('Connection lost during the download. Try again.')); });
+                fileStream.on('error', fail);
+                fileStream.on('finish', () => fileStream.close(() => {
+                    if (settled) return;
+                    if (totalBytes > 0 && receivedBytes !== totalBytes) return fail(new Error('The download is incomplete. Try again.'));
+                    settled = true;
+                    resolve(destPath);
+                }));
                 res.pipe(fileStream);
-
-                fileStream.on('finish', () => {
-                    fileStream.close(() => resolve(destPath));
-                });
-
-                fileStream.on('error', (err) => {
-                    try { fs.unlinkSync(destPath); } catch (_) {}
-                    reject(err);
-                });
-            }).on('error', (err) => {
-                try { fs.unlinkSync(destPath); } catch (_) {}
-                reject(err);
             });
+            req.setTimeout(DOWNLOAD_STALL_MS, () => req.destroy(new Error('The download stopped answering. Try again.')));
+            req.on('error', fail);
         }
 
         get(url);

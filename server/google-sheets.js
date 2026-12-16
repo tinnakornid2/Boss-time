@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const dns = require('dns');
+const { withoutSecrets, sessionChecks } = require('./private-settings');
 
 try {
     dns.setDefaultResultOrder('ipv4first');
@@ -46,7 +47,10 @@ function getConfig(settings = {}) {
     // No built-in token: the repository is public. It must match SHEETS_SECRET_TOKEN in Apps Script.
     const secretToken = fromSettings.secretToken || local.secretToken || envToken || '';
     const enabled = fromSettings.enabled !== undefined ? Boolean(fromSettings.enabled) : (local.enabled !== undefined ? Boolean(local.enabled) : Boolean(webAppUrl));
-    const autoFailover = fromSettings.autoFailover !== undefined ? Boolean(fromSettings.autoFailover) : Boolean(local.autoFailover);
+    const autoFailover = fromSettings.autoFailover !== undefined ? Boolean(fromSettings.autoFailover)
+        // The settings live in Firebase: an instance that starts while it is down knows the sheet
+        // only from the two environment variables, and setting them means "use it then".
+        : (local.autoFailover !== undefined ? Boolean(local.autoFailover) : Boolean(envUrl));
 
     status.configured = Boolean(webAppUrl);
     status.enabled = enabled;
@@ -125,6 +129,72 @@ async function testConnection(urlParam, tokenParam, settings = {}) {
     }
 }
 
+// What the Settings tab may hold. Anyone the sheet is shared with can read it, so no password
+// hash, token or webhook. The delays travel inside the settings because the script replaces the
+// whole tab on every settings change.
+function settingsForSheet(settings = {}, resetTimeConfigs) {
+    return {
+        ...withoutSecrets(settings),
+        sessionChecks: sessionChecks(settings),
+        ...(resetTimeConfigs ? { resetTimeConfigs } : {})
+    };
+}
+
+function payloadForSheet(payload = {}) {
+    const clean = { ...payload };
+    if (clean.settings) clean.settings = settingsForSheet(clean.settings, clean.resetTimeConfigs);
+    if (clean.store) clean.store = storeForSheet(clean.store);
+    return clean;
+}
+
+function storeForSheet(store) {
+    return {
+        bosses: store.bosses || [],
+        allEvents: store.allEvents || store.events || [],
+        settings: settingsForSheet(store.settings),
+        resetTimeConfigs: store.resetTimeConfigs || {}
+    };
+}
+
+// The sheet turns "21:00" and "2026-12-16" into time and date cells, which come back as
+// "Sat Dec 30 1899 21:00:00 GMT+0700 (...)". Read the clock or the day back out of that text.
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function sheetTime(value) {
+    const m = /(?:^|\s|T)(\d{1,2}):(\d{2})/.exec(String(value ?? ''));
+    return m ? `${m[1].padStart(2, '0')}:${m[2]}` : '';
+}
+function sheetDate(value) {
+    const text = String(value ?? '');
+    const m = /^\w{3} (\w{3}) (\d{2}) (\d{4})/.exec(text);
+    if (m && MONTHS.includes(m[1])) return `${m[3]}-${String(MONTHS.indexOf(m[1]) + 1).padStart(2, '0')}-${m[2]}`;
+    return text || null;
+}
+function sheetSetting(value) {
+    if (typeof value !== 'string') return value;
+    if (value === 'true' || value === 'TRUE') return true;
+    if (value === 'false' || value === 'FALSE') return false;
+    if (value === 'null' || /^[[{]/.test(value)) {
+        try { return JSON.parse(value); } catch (_) {}
+    }
+    return value;
+}
+
+// A get_store reply as the dashboard needs it.
+function storeFromSheet(store) {
+    const settings = {};
+    for (const [key, value] of Object.entries(store.settings || {})) settings[key] = sheetSetting(value);
+    const checks = settings.sessionChecks;
+    return {
+        ...store,
+        settings: { ...withoutSecrets(settings), ...(checks && typeof checks === 'object' ? { sessionChecks: checks } : {}) },
+        allEvents: (store.allEvents || store.events || []).map(event => ({
+            ...event,
+            event_time: sheetTime(event.event_time),
+            done_on: sheetDate(event.done_on)
+        }))
+    };
+}
+
 let syncQueue = [];
 let isProcessingQueue = false;
 
@@ -174,7 +244,7 @@ function mirrorMutation(action, payload = {}, dataRevision = 0, settings = {}) {
     // Zero Countdown Traffic Contract: ignore any non-mutation timers
     if (action === 'tick' || action === 'countdown') return;
 
-    syncQueue.push({ action, payload, dataRevision, settings });
+    syncQueue.push({ action, payload: payloadForSheet(payload), dataRevision, settings });
     if (syncQueue.length > 50) {
         syncQueue = syncQueue.slice(-50);
     }
@@ -193,12 +263,7 @@ async function syncFullStore(store, settings = {}) {
             action: 'sync_full',
             token: cfg.secretToken,
             dataRevision: Number(store.meta?.dataRevision) || 1,
-            store: {
-                bosses: store.bosses || [],
-                allEvents: store.allEvents || store.events || [],
-                settings: store.settings || {},
-                resetTimeConfigs: store.resetTimeConfigs || {}
-            }
+            store: storeForSheet(store)
         };
 
         const res = await requestGas(cfg.webAppUrl, 'POST', payload, 30000);
@@ -231,7 +296,7 @@ async function fetchStore(settings = {}) {
         const url = `${cfg.webAppUrl}${cfg.webAppUrl.includes('?') ? '&' : '?'}action=get_store&token=${encodeURIComponent(cfg.secretToken)}`;
         const res = await requestGas(url, 'GET', null, 25000);
         if (res && res.success && res.store) {
-            return res.store;
+            return storeFromSheet(res.store);
         }
         return null;
     } catch (err) {
@@ -305,5 +370,6 @@ module.exports = {
     fetchStore,
     writeReport,
     readLog,
-    getStatus
+    getStatus,
+    _test: { payloadForSheet, storeFromSheet }
 };

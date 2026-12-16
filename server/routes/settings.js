@@ -3,22 +3,22 @@ const router = express.Router();
 const crypto = require('crypto');
 const db = require('../db');
 const broadcaster = require('../broadcaster');
+const { withoutSecrets } = require('../private-settings');
 
 function hashPassword(password) {
     const salt = crypto.randomBytes(16).toString('hex');
     const digest = crypto.scryptSync(password, salt, 64).toString('hex');
     return `scrypt$${salt}$${digest}`;
 }
-function verifyScrypt(password, stored) {
-    const [kind, salt, hex] = String(stored || '').split('$');
-    if (kind !== 'scrypt' || !salt || !hex) return false;
-    const expected = Buffer.from(hex, 'hex');
-    const actual = crypto.scryptSync(password, salt, expected.length);
-    return expected.length > 0 && crypto.timingSafeEqual(expected, actual);
-}
 function requireAdmin(req, res, next) {
     if (req.user && req.user.role === 'admin') return next();
     return res.status(403).json({ success: false, message: 'Admin access required' });
+}
+
+// Every login password must be different: the login page finds the role and the server from the
+// password alone, so a Member or guest password equal to Admin's would log in as Admin.
+function passwordInUse(req, pass, except = []) {
+    return req.app.get('passwordInUse')(pass, db.getSettings() || {}, except);
 }
 
 // Guest passes belong to the server the Admin is viewing (game servers); main = no server_id.
@@ -71,15 +71,10 @@ router.post('/passwords', requireAdmin, async (req, res) => {
         return res.status(400).json({ success: false, message: 'รหัสผ่านต้องมีความยาวอย่างน้อย 8 ตัวอักษร' });
     }
 
-    // Game servers: the login finds the server from the password, so a main password must not
-    // be the same as any server's Member password.
-    const settingsNow = db.getSettings() || {};
-    const serverEntries = Object.values(settingsNow.servers && typeof settingsNow.servers === 'object' ? settingsNow.servers : {});
-    for (const pass of [adminPassword, memberPassword]) {
-        if (typeof pass !== 'string' || pass.trim().length < 8) continue;
-        if (serverEntries.some(entry => entry && entry.memberPasswordHash && verifyScrypt(pass.trim(), entry.memberPasswordHash))) {
-            return res.status(400).json({ success: false, message: 'รหัสผ่านนี้ถูกใช้กับเซิร์ฟอื่นแล้ว' });
-        }
+    const changes = [['admin', updates.adminPasswordHash && adminPassword.trim()], ['member', updates.memberPasswordHash && memberPassword.trim()]].filter(([, pass]) => pass);
+    const replaced = changes.map(([role]) => ({ server: 'main', role }));
+    if ((changes.length === 2 && changes[0][1] === changes[1][1]) || changes.some(([, pass]) => passwordInUse(req, pass, replaced))) {
+        return res.status(400).json({ success: false, message: 'รหัสผ่านนี้ถูกใช้กับการเข้าสู่ระบบอื่นแล้ว กรุณาใช้รหัสอื่น' });
     }
 
     await db.updateSettings(updates);
@@ -105,8 +100,7 @@ async function saveServerMemberPassword(req, res, serverId, pass) {
     const settings = db.getSettings() || {};
     const all = { ...(settings.servers && typeof settings.servers === 'object' ? settings.servers : {}) };
     if (!all[serverId]) return res.status(404).json({ success: false, message: 'Server not found' });
-    const inUse = req.app?.get('passwordInUse');
-    if (typeof inUse === 'function' && inUse(pass, settings, { server: serverId, role: 'member' })) {
+    if (passwordInUse(req, pass, [{ server: serverId, role: 'member' }])) {
         return res.status(400).json({ success: false, message: 'รหัสผ่านนี้ถูกใช้กับการเข้าสู่ระบบอื่นแล้ว' });
     }
     all[serverId] = { ...all[serverId], memberPasswordHash: hashPassword(pass) };
@@ -125,7 +119,12 @@ router.get('/guest-passwords', requireAdmin, (req, res) => {
 });
 
 router.post('/guest-passwords', requireAdmin, async (req, res) => {
-    const { label, password, durationHours, expiresAt } = req.body;
+    const { label, durationHours, expiresAt } = req.body;
+    const password = typeof req.body.password === 'string' ? req.body.password.trim() : '';
+    // An expired pass still in the list counts too: the login would find that one first.
+    if (password && passwordInUse(req, password)) {
+        return res.status(400).json({ success: false, message: 'รหัสผ่านนี้ถูกใช้กับการเข้าสู่ระบบอื่นแล้ว (รวมถึงรหัสชั่วคราวที่หมดอายุแต่ยังไม่ได้ลบ) กรุณาใช้รหัสอื่น' });
+    }
     try {
         const created = await db.createTemporaryPassword({ label, password, durationHours, expiresAt, serverId: ownServer(req) });
         res.json({
@@ -134,6 +133,7 @@ router.post('/guest-passwords', requireAdmin, async (req, res) => {
             password: created
         });
     } catch (err) {
+        if (err.code) throw err; // not saved: answered by the error handler in server.js
         res.status(400).json({ success: false, message: err.message });
     }
 });
@@ -234,20 +234,8 @@ router.post('/google-sheets/sync', requireAdmin, async (req, res) => {
     res.json(result);
 });
 
-router.get('/', (req, res) => {
-    const s = db.getSettings();
-    // Do not return password hash or sensitive config
-    const {
-        adminPasswordHash,
-        memberPasswordHash,
-        adminPassword,
-        memberPassword,
-        temporaryPasswords,
-        googleSheets,
-        discordWebhook,
-        ...publicSettings
-    } = s;
-    res.json(publicSettings);
+router.get('/', requireAdmin, (req, res) => {
+    res.json(withoutSecrets(db.getSettings()));
 });
 
 router.put('/', requireAdmin, async (req, res) => {
@@ -273,14 +261,7 @@ router.put('/', requireAdmin, async (req, res) => {
     if (discordWebhook !== undefined) updates.discordWebhook = discordWebhook;
 
     const updated = await db.updateSettings(updates);
-    const {
-        adminPasswordHash,
-        memberPasswordHash,
-        adminPassword: storedAdminPassword,
-        memberPassword: storedMemberPassword,
-        discordWebhook: storedDiscordWebhook,
-        ...cleanSettings
-    } = updated;
+    const cleanSettings = withoutSecrets(updated);
     broadcaster.broadcast('settings:updated', cleanSettings);
     res.json({ success: true, settings: cleanSettings });
 });

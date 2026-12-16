@@ -80,6 +80,11 @@ function hasOverdueBoss(bosses, nowMs) {
 async function autoAdvanceOverdueBosses(nowMs = Date.now()) {
     if (autoAdvancePromise) return autoAdvancePromise;
     if (!hasOverdueBoss(load().bosses, nowMs)) return false;
+    if (snapshotSource === 'google-sheets') {
+        // View-only backup: move the timers in memory, write nothing.
+        cache.bosses = cache.bosses.map(boss => ({ ...boss, ...(calculateBossAutoAdvance(boss, nowMs) || {}) }));
+        return true;
+    }
 
     autoAdvancePromise = (async () => {
         const result = await firebase.transactionBosses(current => {
@@ -115,21 +120,101 @@ function toArray(val) {
     return Object.values(val).filter(Boolean);
 }
 
-function applyRemoteStore(remoteData) {
+// Where the cached snapshot came from: 'firebase', or 'google-sheets' while Firebase is down.
+let snapshotSource = null;
+let cloudVersion = 0; // goes up with every snapshot applied
+
+function applyRemoteStore(remoteData, source = 'firebase') {
     if (!remoteData) return false;
-    if (remoteData.bosses) cache.bosses = toArray(remoteData.bosses);
-    if (remoteData.allEvents) cache.allEvents = toArray(remoteData.allEvents);
-    if (remoteData.resetTimeConfigs) cache.resetTimeConfigs = remoteData.resetTimeConfigs;
+    // Firebase stores no empty list: a missing key in a full snapshot means the last item was
+    // deleted. A snapshot without settings is not a full one, so nothing is emptied from it.
+    const full = Boolean(remoteData.bosses || remoteData.settings);
+    if (!full) return hasCloudSnapshot;
+    cache.bosses = toArray(remoteData.bosses);
+    cache.allEvents = toArray(remoteData.allEvents);
+    cache.resetTimeConfigs = remoteData.resetTimeConfigs || {};
     if (remoteData.settings) cache.settings = remoteData.settings;
-    if (remoteData.savedMaintenanceEndTime !== undefined) cache.savedMaintenanceEndTime = remoteData.savedMaintenanceEndTime;
-    if (remoteData.killHistory) cache.killHistory = toArray(remoteData.killHistory);
-    if (remoteData.liveEvent) cache.liveEvent = remoteData.liveEvent;
-    if (remoteData.recentLiveEvents) cache.recentLiveEvents = toArray(remoteData.recentLiveEvents);
+    cache.savedMaintenanceEndTime = remoteData.savedMaintenanceEndTime ?? null;
+    cache.killHistory = toArray(remoteData.killHistory);
+    cache.liveEvent = remoteData.liveEvent || null;
+    cache.recentLiveEvents = toArray(remoteData.recentLiveEvents);
     cache.meta = { ...(cache.meta || {}), ...(remoteData.meta || {}) };
-    hasCloudSnapshot = Boolean(remoteData.bosses);
+    hasCloudSnapshot = true;
+    snapshotSource = source;
+    cloudVersion++;
     lastCloudSyncAt = Date.now();
     save();
-    return hasCloudSnapshot;
+    return true;
+}
+
+// ---------- Saving: the cloud must confirm, or the caller hears about it ----------
+
+function notSaved(code) {
+    const error = new Error('Change was not saved to the cloud');
+    error.code = code;
+    return error;
+}
+
+function assertWritable() {
+    // The Google Sheets copy is view-only: Firebase stays the only place that is written.
+    if (snapshotSource === 'google-sheets') throw notSaved('BACKUP_READ_ONLY');
+}
+
+// Call before changing the cache; the returned function puts the old values back, unless the
+// cloud has delivered a newer snapshot in the meantime.
+function remember(store) {
+    const version = cloudVersion;
+    const copy = value => (Array.isArray(value) ? value.slice() : value);
+    const before = {};
+    for (const key of ['bosses', 'allEvents', 'settings', 'resetTimeConfigs', 'savedMaintenanceEndTime', 'liveEvent', 'recentLiveEvents']) before[key] = copy(store[key]);
+    return () => {
+        if (version !== cloudVersion) return;
+        Object.assign(store, before);
+        save();
+    };
+}
+
+// Waits for a firebase.sync* result. In local mode (no Firebase) there is nothing to confirm.
+// `background`: housekeeping that no user asked for keeps the local value and stays quiet, so an
+// outage neither breaks /poll nor repeats the write on every poll.
+async function confirmSaved(write, undo, { background = false } = {}) {
+    const ready = firebase.isReady();
+    const ok = await write;
+    if (ok !== false || !ready || background) return;
+    undo();
+    throw notSaved('CLOUD_WRITE_FAILED');
+}
+
+// Adds, deletes or edits list items (see firebase.transactionTracker). edit(lists) changes the
+// given { bosses, allEvents } copies and returns false when there is nothing to do. It may run
+// more than once, always on fresh copies. liveEvent: a value, or a function called after edit.
+async function editLists(edit, liveEvent = null) {
+    assertWritable();
+    const store = load();
+    const run = (root) => {
+        const lists = { bosses: toArray(root.bosses), allEvents: toArray(root.allEvents), recentLiveEvents: toArray(root.recentLiveEvents) };
+        if (edit(lists) === false) return undefined;
+        const event = typeof liveEvent === 'function' ? liveEvent() : liveEvent;
+        const changes = { bosses: lists.bosses, allEvents: lists.allEvents };
+        return event ? { ...changes, ...addLiveEvent(lists, event) } : changes;
+    };
+    if (!firebase.isReady()) {
+        const changes = run(store);
+        if (!changes) return false;
+        Object.assign(store, changes);
+        save();
+        return true;
+    }
+    const { ok, root } = await firebase.transactionTracker(run);
+    if (!ok) throw notSaved('CLOUD_WRITE_FAILED');
+    if (!root) return false;
+    store.bosses = toArray(root.bosses);
+    store.allEvents = toArray(root.allEvents);
+    if (root.liveEvent) store.liveEvent = root.liveEvent;
+    store.recentLiveEvents = toArray(root.recentLiveEvents);
+    store.meta = { ...(store.meta || {}), ...(root.meta || {}) };
+    save();
+    return true;
 }
 
 // Initialize Firebase integration
@@ -390,28 +475,40 @@ module.exports = {
 
     async refreshFromGoogleSheets() {
         try {
-            const store = load();
-            const remoteStore = await googleSheets.fetchStore(store.settings);
-            if (remoteStore?.bosses) {
-                applyRemoteStore(remoteStore);
-                return true;
-            }
+            if (hasCloudSnapshot) return false;
+            const remoteStore = await googleSheets.fetchStore(load().settings);
+            // Firebase may have answered while the sheet was loading.
+            if (remoteStore?.bosses?.length && !hasCloudSnapshot) return applyRemoteStore(remoteStore, 'google-sheets');
         } catch (_) {}
         return false;
     },
 
+    // Restarts the Firebase listener if an outage cancelled it (at most one try a minute).
+    keepListening() {
+        firebase.ensureListening();
+    },
+
+    // Called before every change: the cache must not be older than the cloud (an idle Vercel
+    // instance sleeps through other instances' changes).
+    async catchUp() {
+        if (snapshotSource !== 'firebase') return true;
+        return firebase.roundTrip();
+    },
+
+    // True while this instance runs from the Google Sheets copy: everything is view-only.
+    isBackupSnapshot() {
+        return snapshotSource === 'google-sheets';
+    },
+
     async ensureCloudDataReady() {
         if (hasCloudSnapshot) return true;
-        if (this.getActiveSource() === 'google-sheets') {
-            try {
-                const remoteStore = await googleSheets.fetchStore(load().settings);
-                if (remoteStore?.bosses && applyRemoteStore(remoteStore)) return true;
-            } catch (_) {}
-        }
-        if (!firebase.isReady()) return false;
         if (cloudRefreshPromise) return cloudRefreshPromise;
 
         cloudRefreshPromise = (async () => {
+            // Only an instance that starts while Firebase is down needs the Sheets copy; one that
+            // already has a snapshot keeps it, because nothing can change during the outage.
+            if (this.getActiveSource() === 'google-sheets' && await this.refreshFromGoogleSheets()) return true;
+            if (!firebase.isReady()) return false;
             // A freshly started Vercel instance can receive the redirected page
             // before its RTDB value listener has delivered the first snapshot.
             // Retry only during this cold-start path, never on the polling timer.
@@ -444,12 +541,13 @@ module.exports = {
     autoAdvanceOverdueBosses,
 
     async expireBossAlerts(nowMs = Date.now()) {
+        if (snapshotSource === 'google-sheets') return load().bosses;
         return this.batchUpdateBosses(boss => {
             if (!boss.pre_spawned || !boss.pre_spawn_expires_at) return null;
             const expiry = new Date(boss.pre_spawn_expires_at).getTime();
             if (!Number.isFinite(expiry) || expiry > nowMs) return null;
             return { pre_spawned: false, pre_spawn_expires_at: null, alerted_by: null };
-        });
+        }, { background: true });
     },
 
     getBoss(id) {
@@ -459,9 +557,8 @@ module.exports = {
 
     async createBoss(bossData) {
         const store = load();
-        const maxId = store.bosses.reduce((max, b) => Math.max(max, b.id || 0), 0);
         const newBoss = {
-            id: maxId + 1,
+            id: 0, // set below from the current list
             name: bossData.name,
             location: bossData.location || '',
             interval: Number(bossData.interval) || 60,
@@ -482,9 +579,10 @@ module.exports = {
             created_at: new Date().toISOString(),
             updated_at: new Date().toISOString()
         };
-        store.bosses.push(newBoss);
-        save();
-        await firebase.syncBoss(store.bosses.length - 1, newBoss);
+        await editLists(({ bosses }) => {
+            newBoss.id = bosses.reduce((max, b) => Math.max(max, b.id || 0), 0) + 1;
+            bosses.push({ ...newBoss });
+        });
         googleSheets.mirrorMutation('update_boss', { boss: newBoss }, store.meta?.dataRevision, store.settings);
         return newBoss;
     },
@@ -496,7 +594,9 @@ module.exports = {
         const numId = Number(id);
         const idx = store.bosses.findIndex(b => b.id === numId);
         if (idx === -1) return null;
+        assertWritable();
 
+        const undo = remember(store);
         const previous = { ...store.bosses[idx] };
 
         store.bosses[idx] = {
@@ -523,7 +623,7 @@ module.exports = {
         store.liveEvent = liveEvent;
         store.recentLiveEvents = [...(store.recentLiveEvents || []), liveEvent].slice(-20);
         save();
-        await firebase.syncBossAndLiveEvent(idx, store.bosses[idx], liveEvent, store.recentLiveEvents);
+        await confirmSaved(firebase.syncBossAndLiveEvent(idx, store.bosses[idx], liveEvent, store.recentLiveEvents), undo);
         googleSheets.mirrorMutation('update_boss', { boss: store.bosses[idx] }, store.meta?.dataRevision, store.settings);
         return store.bosses[idx];
     },
@@ -531,36 +631,32 @@ module.exports = {
     async deleteBoss(id) {
         const store = load();
         const numId = Number(id);
-        const idx = store.bosses.findIndex(b => b.id === numId);
-        if (idx === -1) return false;
-        const [removed] = store.bosses.splice(idx, 1);
-        const live = addLiveEvent(store, { type: 'data_changed', server_id: removed.server_id || 'main' });
-        save();
-        await firebase.syncAllBosses(store.bosses, live);
+        let removed = null;
+        const changed = await editLists(({ bosses }) => {
+            const idx = bosses.findIndex(b => b.id === numId);
+            if (idx === -1) return false;
+            [removed] = bosses.splice(idx, 1);
+        }, () => ({ type: 'data_changed', server_id: removed.server_id || 'main' }));
+        if (!changed) return false;
         googleSheets.mirrorMutation('sync_full', { store }, store.meta?.dataRevision, store.settings);
         return true;
     },
 
-    // Deleting a game server removes its bosses and events. Like deleteBoss, the bosses array is
-    // rewritten whole because array positions shift; events are always written whole.
+    // Deleting a game server removes its bosses and events in one write.
     async deleteServerData(serverId) {
         const id = String(serverId || '');
         if (!id || id === 'main') return { bosses: 0, events: 0 };
         const store = load();
-        const keepBosses = (store.bosses || []).filter(b => String(b.server_id || '') !== id);
-        const keepEvents = (store.allEvents || []).filter(e => String(e.server_id || '') !== id);
-        const removed = { bosses: (store.bosses || []).length - keepBosses.length, events: (store.allEvents || []).length - keepEvents.length };
-        if (removed.bosses) {
-            store.bosses = keepBosses;
-            save();
-            await firebase.syncAllBosses(store.bosses);
-        }
-        if (removed.events) {
-            store.allEvents = keepEvents;
-            save();
-            await firebase.syncAllEvents(store.allEvents);
-        }
-        if (removed.bosses || removed.events) googleSheets.mirrorMutation('sync_full', { store }, store.meta?.dataRevision, store.settings);
+        let removed = { bosses: 0, events: 0 };
+        const changed = await editLists((lists) => {
+            const keepBosses = lists.bosses.filter(b => String(b.server_id || '') !== id);
+            const keepEvents = lists.allEvents.filter(e => String(e.server_id || '') !== id);
+            removed = { bosses: lists.bosses.length - keepBosses.length, events: lists.allEvents.length - keepEvents.length };
+            if (!removed.bosses && !removed.events) return false;
+            lists.bosses = keepBosses;
+            lists.allEvents = keepEvents;
+        });
+        if (changed) googleSheets.mirrorMutation('sync_full', { store }, store.meta?.dataRevision, store.settings);
         return removed;
     },
 
@@ -568,18 +664,21 @@ module.exports = {
     // ... เวลาสร้างเซิฟ ไห้กอปมาทั้งหมดก่อน"): every boss (normal, invasion, rift), every event and
     // each boss's maintenance delay. After that the server is separate: nothing is linked.
     // Copies start Unset; a rift keeps its schedule without the main server's Spawned mark.
-    // Bosses and events are one multipath write (never two, see firebase.syncServerCopy); delays one more.
+    // Bosses and events are one write (as two, the first one's echo once dropped the copied events,
+    // 2026-12-15); delays one more.
     async copyRosterToServer(serverId) {
         const id = String(serverId || '');
         if (!id || id === 'main') return { bosses: 0, events: 0 };
         const store = load();
-        if (store.bosses.some(b => String(b.server_id || '') === id)) return { bosses: 0, events: 0 };
-        let nextId = store.bosses.reduce((max, b) => Math.max(max, b.id || 0), 0) + 1;
         const now = new Date().toISOString();
-        const changes = {};
-        const delays = {};
-        const configs = store.resetTimeConfigs || {};
-        for (const src of store.bosses.filter(b => !b.server_id)) {
+        let copies = [];
+        let eventsCopied = 0;
+        const changed = await editLists((lists) => {
+        copies = [];
+        eventsCopied = 0;
+        if (lists.bosses.some(b => String(b.server_id || '') === id)) return false;
+        let nextId = lists.bosses.reduce((max, b) => Math.max(max, b.id || 0), 0) + 1;
+        for (const src of lists.bosses.filter(b => !b.server_id)) {
             const copy = {
                 ...src,
                 id: nextId++,
@@ -604,25 +703,27 @@ module.exports = {
                 delete rift.confirmed; // a Spawned mark belongs to the server it was seen on
                 copy.rift = rift;
             }
-            store.bosses.push(copy);
-            changes[store.bosses.length - 1] = copy;
-            const delay = configs[`boss_${src.id}`] || configs[src.name];
-            if (delay) delays[`boss_${copy.id}`] = { ...delay };
+            copies.push(copy);
         }
-        const eventsCopied = addMissingEventCopies(store, id);
-        const allEvents = store.allEvents; // the cache may be replaced while a write is awaited
-        const bossesCopied = Object.keys(changes).length;
-        if (!bossesCopied && !eventsCopied) return { bosses: 0, events: 0 };
-        save();
-        await firebase.syncServerCopy(changes, eventsCopied ? allEvents : null);
-        if (bossesCopied) {
-            googleSheets.mirrorMutation('batch_update_bosses', { bosses: changes }, store.meta?.dataRevision, store.settings);
+        lists.bosses.push(...copies);
+        eventsCopied = addMissingEventCopies(lists, id);
+        if (!copies.length && !eventsCopied) return false;
+        });
+        if (!changed) return { bosses: 0, events: 0 };
+        if (copies.length) {
+            googleSheets.mirrorMutation('batch_update_bosses', { bosses: copies }, store.meta?.dataRevision, store.settings);
         }
         if (eventsCopied) {
-            googleSheets.mirrorMutation('update_events', { events: allEvents }, store.meta?.dataRevision, store.settings);
+            googleSheets.mirrorMutation('update_events', { events: store.allEvents }, store.meta?.dataRevision, store.settings);
+        }
+        const configs = store.resetTimeConfigs || {};
+        const delays = {};
+        for (const copy of copies) {
+            const delay = configs[`boss_${copy.copied_from}`] || configs[copy.name];
+            if (delay) delays[`boss_${copy.id}`] = { ...delay };
         }
         if (Object.keys(delays).length) await this.saveResetConfigs(delays);
-        return { bosses: bossesCopied, events: eventsCopied };
+        return { bosses: copies.length, events: eventsCopied };
     },
 
     // Admin's "copy events from main" for a server that lacks them: one write, only what is missing.
@@ -630,18 +731,21 @@ module.exports = {
         const id = String(serverId || '');
         if (!id || id === 'main') return 0;
         const store = load();
-        const added = addMissingEventCopies(store, id);
-        if (!added) return 0;
-        const allEvents = store.allEvents;
-        save();
-        await firebase.syncAllEvents(allEvents);
-        googleSheets.mirrorMutation('update_events', { events: allEvents }, store.meta?.dataRevision, store.settings);
+        let added = 0;
+        const changed = await editLists((lists) => {
+            added = addMissingEventCopies(lists, id);
+            return added > 0;
+        });
+        if (!changed) return 0;
+        googleSheets.mirrorMutation('update_events', { events: store.allEvents }, store.meta?.dataRevision, store.settings);
         return added;
     },
 
     // `liveEvent`: Admin actions pass one so background tabs re-read their data (see addLiveEvent).
-    async batchUpdateBosses(updaterFn, { liveEvent = null } = {}) {
+    async batchUpdateBosses(updaterFn, { liveEvent = null, background = false } = {}) {
+        if (!background) assertWritable();
         const store = load();
+        const undo = remember(store);
         let changed = false;
         const firebaseChanges = {};
         for (let i = 0; i < store.bosses.length; i++) {
@@ -659,7 +763,7 @@ module.exports = {
         if (changed) {
             const live = liveEvent ? addLiveEvent(store, liveEvent) : {};
             save();
-            await firebase.syncBossUpdates(firebaseChanges, live);
+            await confirmSaved(firebase.syncBossUpdates(firebaseChanges, live), undo, { background });
             googleSheets.mirrorMutation('batch_update_bosses', { bosses: firebaseChanges }, store.meta?.dataRevision, store.settings);
         }
         return store.bosses;
@@ -724,10 +828,8 @@ module.exports = {
 
     async createEvent(eventData) {
         const store = load();
-        if (!store.allEvents) store.allEvents = [];
-        const maxId = store.allEvents.reduce((max, e) => Math.max(max, e.id || 0), 0);
         const newEvent = {
-            id: maxId + 1,
+            id: 0, // set below from the current list
             name: eventData.name,
             location: eventData.location || '',
             is_invasion: false,
@@ -750,9 +852,10 @@ module.exports = {
             ...(eventData.server_id && eventData.server_id !== 'main' ? { server_id: String(eventData.server_id) } : {})
         };
         newEvent.next_spawn = calculateNextEventSpawn(newEvent, new Date());
-        store.allEvents.push(newEvent);
-        save();
-        await firebase.syncAllEvents(store.allEvents);
+        await editLists(({ allEvents }) => {
+            newEvent.id = allEvents.reduce((max, e) => Math.max(max, e.id || 0), 0) + 1;
+            allEvents.push({ ...newEvent });
+        });
         googleSheets.mirrorMutation('update_events', { events: store.allEvents }, store.meta?.dataRevision, store.settings);
         return newEvent;
     },
@@ -760,37 +863,34 @@ module.exports = {
     async updateEvent(id, updates) {
         const store = load();
         const numId = Number(id);
-        if (!store.allEvents) store.allEvents = [];
-        const idx = store.allEvents.findIndex(e => e.id === numId);
-        if (idx === -1) return null;
-
-        const merged = {
-            ...store.allEvents[idx],
-            ...updates,
-            updated_at: new Date().toISOString()
-        };
-        if (updates.color !== undefined) {
-            merged.color = updates.color ? String(updates.color).trim() : null;
-        }
-        merged.next_spawn = calculateNextEventSpawn(merged, new Date());
-        store.allEvents[idx] = merged;
-        const live = addLiveEvent(store, { type: 'data_changed', server_id: merged.server_id || 'main' });
-        save();
-        await firebase.syncAllEvents(store.allEvents, live);
+        // A field the caller left out keeps its value (Firebase refuses undefined).
+        const given = Object.fromEntries(Object.entries(updates).filter(([, value]) => value !== undefined));
+        let merged = null;
+        const changed = await editLists(({ allEvents }) => {
+            const idx = allEvents.findIndex(e => e.id === numId);
+            if (idx === -1) return false;
+            merged = { ...allEvents[idx], ...given, updated_at: new Date().toISOString() };
+            if (given.color !== undefined) {
+                merged.color = given.color ? String(given.color).trim() : null;
+            }
+            merged.next_spawn = calculateNextEventSpawn(merged, new Date());
+            allEvents[idx] = merged;
+        }, () => ({ type: 'data_changed', server_id: merged.server_id || 'main' }));
+        if (!changed) return null;
         googleSheets.mirrorMutation('update_events', { events: store.allEvents }, store.meta?.dataRevision, store.settings);
-        return store.allEvents[idx];
+        return merged;
     },
 
     async deleteEvent(id) {
         const store = load();
         const numId = Number(id);
-        if (!store.allEvents) return false;
-        const idx = store.allEvents.findIndex(e => e.id === numId);
-        if (idx === -1) return false;
-        const [removed] = store.allEvents.splice(idx, 1);
-        const live = addLiveEvent(store, { type: 'data_changed', server_id: removed.server_id || 'main' });
-        save();
-        await firebase.syncAllEvents(store.allEvents, live);
+        let removed = null;
+        const changed = await editLists(({ allEvents }) => {
+            const idx = allEvents.findIndex(e => e.id === numId);
+            if (idx === -1) return false;
+            [removed] = allEvents.splice(idx, 1);
+        }, () => ({ type: 'data_changed', server_id: removed.server_id || 'main' }));
+        if (!changed) return false;
         googleSheets.mirrorMutation('update_events', { events: store.allEvents }, store.meta?.dataRevision, store.settings);
         return true;
     },
@@ -801,9 +901,11 @@ module.exports = {
 
     async saveResetConfigs(configs) {
         const store = load();
+        assertWritable();
+        const undo = remember(store);
         store.resetTimeConfigs = { ...store.resetTimeConfigs, ...configs };
         save();
-        await firebase.syncResetConfigs(store.resetTimeConfigs);
+        await confirmSaved(firebase.syncResetConfigs(store.resetTimeConfigs), undo);
         googleSheets.mirrorMutation('update_settings', { settings: store.settings, resetTimeConfigs: store.resetTimeConfigs }, store.meta?.dataRevision, store.settings);
         return store.resetTimeConfigs;
     },
@@ -822,9 +924,11 @@ module.exports = {
 
     async publishLiveEvent(eventData) {
         const store = load();
+        assertWritable();
+        const undo = remember(store);
         const { liveEvent } = addLiveEvent(store, eventData);
         save();
-        await firebase.syncLiveEvent(liveEvent, store.recentLiveEvents);
+        await confirmSaved(firebase.syncLiveEvent(liveEvent, store.recentLiveEvents), undo);
         return liveEvent;
     },
 
@@ -839,18 +943,20 @@ module.exports = {
                 throw error;
             }
         }
+        assertWritable();
         const store = load();
+        const undo = remember(store);
         store.settings = {
             ...store.settings,
             ...updates
         };
         const live = liveEvent ? addLiveEvent(store, liveEvent) : {};
         save();
+        await confirmSaved(firebase.syncSettingsUpdates(updates, live), undo);
         if (updates.googleSheets) {
             googleSheets.saveLocalConfig(updates.googleSheets);
         }
-        await firebase.syncSettingsUpdates(updates, live);
-        googleSheets.mirrorMutation('update_settings', { settings: store.settings }, store.meta?.dataRevision, store.settings);
+        googleSheets.mirrorMutation('update_settings', { settings: store.settings, resetTimeConfigs: store.resetTimeConfigs }, store.meta?.dataRevision, store.settings);
         return store.settings;
     },
 
@@ -881,8 +987,6 @@ module.exports = {
     async createTemporaryPassword({ label, password, durationHours = 24, expiresAt = null, serverId = null }) {
         const store = load();
         const crypto = require('crypto');
-        if (!store.settings) store.settings = {};
-        if (!store.settings.temporaryPasswords) store.settings.temporaryPasswords = [];
 
         const now = Date.now();
         let expiryDate;
@@ -911,21 +1015,17 @@ module.exports = {
             ...(serverId && serverId !== 'main' ? { server_id: String(serverId) } : {})
         };
 
-        store.settings.temporaryPasswords.push(newEntry);
-        await this.updateSettings({ temporaryPasswords: store.settings.temporaryPasswords });
+        await this.updateSettings({ temporaryPasswords: [...(store.settings?.temporaryPasswords || []), newEntry] });
         return newEntry;
     },
 
     async deleteTemporaryPassword(id) {
         const store = load();
         if (!store.settings?.temporaryPasswords) return false;
-        const beforeLen = store.settings.temporaryPasswords.length;
-        store.settings.temporaryPasswords = store.settings.temporaryPasswords.filter(p => p.id !== id);
-        if (store.settings.temporaryPasswords.length !== beforeLen) {
-            await this.updateSettings({ temporaryPasswords: store.settings.temporaryPasswords });
-            return true;
-        }
-        return false;
+        const left = store.settings.temporaryPasswords.filter(p => p.id !== id);
+        if (left.length === store.settings.temporaryPasswords.length) return false;
+        await this.updateSettings({ temporaryPasswords: left });
+        return true;
     },
 
     getSavedMaintenanceEndTime() {
@@ -934,9 +1034,11 @@ module.exports = {
 
     async setSavedMaintenanceEndTime(time) {
         const store = load();
+        assertWritable();
+        const undo = remember(store);
         store.savedMaintenanceEndTime = time;
         save();
-        await firebase.syncSavedMaintenanceEndTime(time);
+        await confirmSaved(firebase.syncSavedMaintenanceEndTime(time), undo);
         return time;
     },
 
@@ -964,5 +1066,5 @@ module.exports = {
         return entry;
     },
 
-    _test: { calculateBossAutoAdvance }
+    _test: { calculateBossAutoAdvance, applyRemoteStore }
 };

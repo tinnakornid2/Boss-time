@@ -293,7 +293,7 @@ test('Apps Script logs at midnight after Mon/Wed/Fri, keeps 30 days, and the pan
     const gs = fs.readFileSync(path.join(__dirname, '../google_apps_script/Code.gs'), 'utf8');
     assert.match(gs, /var LOG_DAYS = \[1, 3, 5\];/);
     assert.match(gs, /var LOG_KEEP_DAYS = 30;/);
-    assert.match(gs, /if \(hour !== 0 \|\| LOG_DAYS\.indexOf\(endedDay\) === -1\) return;/);
+    assert.match(gs, /if \(hour > LOG_LAST_HOUR \|\| LOG_DAYS\.indexOf\(endedDay\) === -1\) return;/);
     assert.match(gs, /props\.getProperty\('INVASION_LOG_DONE'\) === dateKey/, 'once per night');
     assert.match(gs, /try \{ invasionLogTick\(props, url, secret, false\); \} catch/, 'never breaks the phone-alert tick');
     assert.match(gs, /if \(action === 'get_log'\)/);

@@ -490,11 +490,16 @@ test('push: the 🔔 status always returns complete prefs even when Firebase dro
 
 test('a new server: bosses and events are saved in one write, so the write\'s echo cannot drop the events', async () => {
     const firebase = require('../server/firebase');
-    const saved = { copy: firebase.syncServerCopy, bosses: firebase.syncBossUpdates, events: firebase.syncAllEvents };
+    const saved = { isReady: firebase.isReady, transactionTracker: firebase.transactionTracker, syncBossUpdates: firebase.syncBossUpdates, syncResetConfigs: firebase.syncResetConfigs };
+    firebase.isReady = () => true;
+    firebase.syncResetConfigs = async () => true;
     const calls = [];
-    firebase.syncServerCopy = async (bosses, events) => { calls.push({ bosses: Object.keys(bosses).length, events: (events || []).filter(e => e.server_id === 's901').length }); return true; };
+    firebase.transactionTracker = async (edit) => {
+        const root = { ...db.getStore(), ...edit(db.getStore()) };
+        calls.push({ bosses: root.bosses.filter(b => b.server_id === 's901').length, events: root.allEvents.filter(e => e.server_id === 's901').length });
+        return { ok: true, root };
+    };
     firebase.syncBossUpdates = async () => { calls.push('bosses alone'); return true; };
-    firebase.syncAllEvents = async () => { calls.push('events alone'); return true; };
     try {
         const mainEvents = db.getAllEvents().filter(e => !e.server_id).length;
         assert.ok(mainEvents > 0);
@@ -502,7 +507,7 @@ test('a new server: bosses and events are saved in one write, so the write\'s ec
         assert.equal(copied.events, mainEvents);
         assert.deepEqual(calls, [{ bosses: copied.bosses, events: mainEvents }]);
     } finally {
-        Object.assign(firebase, { syncServerCopy: saved.copy, syncBossUpdates: saved.bosses, syncAllEvents: saved.events });
+        Object.assign(firebase, saved);
         await db.deleteServerData('s901');
     }
 });

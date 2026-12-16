@@ -69,6 +69,7 @@ function doGet(e) {
     }
 
     var ss = SpreadsheetApp.getActiveSpreadsheet();
+    rememberTrackerSpreadsheet(ss);
 
     if (action === 'get_store') {
       return jsonResponse(readFullStore(ss));
@@ -106,6 +107,7 @@ function doPost(e) {
     }
 
     var ss = SpreadsheetApp.getActiveSpreadsheet();
+    rememberTrackerSpreadsheet(ss);
     var action = payload.action;
     var result = { success: true, action: action, timestamp: new Date().toISOString() };
 
@@ -142,7 +144,7 @@ function doPost(e) {
         break;
 
       case 'update_settings':
-        result.details = syncSettings(ss, payload.settings);
+        result.details = syncSettings(ss, payload.settings, payload.resetTimeConfigs);
         logAudit(ss, 'UPDATE_SETTINGS', 'Settings updated');
         break;
 
@@ -199,7 +201,7 @@ function syncFullStore(ss, store) {
   var bHeaders = [
     'ID', 'Name', 'Location', 'Interval (Min)', 'Chance %', 'Is Invasion',
     'Color', 'Last Kill Time', 'Next Spawn Time', 'Pinned Alive', 'Auto Advanced',
-    'Post Maintenance', 'Pre Spawned', 'Updated At', 'Rift (JSON)', 'Server'
+    'Post Maintenance', 'Pre Spawned', 'Updated At', 'Rift (JSON)', 'Server', 'Alert Sound'
   ];
   formatHeader(bSheet, bHeaders);
 
@@ -221,7 +223,8 @@ function syncFullStore(ss, store) {
         b.pre_spawned ? 'YES' : 'NO',
         b.updated_at || new Date().toISOString(),
         riftCell(b),
-        b.server_id || ''
+        b.server_id || '',
+        b.alert_sound || ''
       ];
     });
     bSheet.getRange(2, 1, rows.length, bHeaders.length).setValues(rows);
@@ -283,7 +286,8 @@ function updateSingleBoss(ss, boss) {
     boss.pre_spawned ? 'YES' : 'NO',
     boss.updated_at || new Date().toISOString(),
     riftCell(boss),
-    boss.server_id || ''
+    boss.server_id || '',
+    boss.alert_sound || ''
   ];
 
   if (rowIndex > 0) {
@@ -334,7 +338,8 @@ function syncEvents(ss, events) {
         ev.server_id || ''
       ];
     });
-    sheet.getRange(2, 1, rows.length, headers.length).setValues(rows);
+    // Plain text, or the sheet turns "21:00" and "2026-12-16" into time and date cells.
+    sheet.getRange(2, 1, rows.length, headers.length).setNumberFormat('@').setValues(rows);
   }
   return { eventsCount: events ? events.length : 0 };
 }
@@ -342,7 +347,22 @@ function syncEvents(ss, events) {
 /**
  * ซิงค์ข้อมูล Settings
  */
+// Nothing secret at any depth: the server already leaves it out, this is the second lock.
+var PRIVATE_KEY = /password|token|secret|webhook|googleSheets/i;
+function withoutSecrets(value) {
+  if (Array.isArray(value)) return value.map(withoutSecrets);
+  if (!value || typeof value !== 'object') return value;
+  var clean = {};
+  for (var key in value) {
+    if (!PRIVATE_KEY.test(key)) clean[key] = withoutSecrets(value[key]);
+  }
+  return clean;
+}
+
 function syncSettings(ss, settings, resetConfigs) {
+  settings = withoutSecrets(settings || {});
+  resetConfigs = resetConfigs || settings.resetTimeConfigs;
+  delete settings.resetTimeConfigs;
   var sheet = getOrCreateSheet(ss, SHEET_SETTINGS);
   sheet.clearContents();
 
@@ -353,7 +373,6 @@ function syncSettings(ss, settings, resetConfigs) {
   var rows = [];
 
   for (var k in settings) {
-    if (k.toLowerCase().includes('password') || k.toLowerCase().includes('token') || k.toLowerCase().includes('secret')) continue;
     var val = typeof settings[k] === 'object' ? JSON.stringify(settings[k]) : String(settings[k]);
     rows.push([k, val, nowStr]);
   }
@@ -399,6 +418,12 @@ function logAudit(ss, action, details) {
   }
 }
 
+// Rows saved by an older version of this script hold time and date cells.
+function cellText(value, format, zone) {
+  if (Object.prototype.toString.call(value) === '[object Date]') return Utilities.formatDate(value, zone, format);
+  return String(value);
+}
+
 /**
  * อ่านข้อมูลทั้งหมดจาก Google Sheets เพื่อส่งกลับไปให้ Node.js กรณี Failover
  */
@@ -437,7 +462,8 @@ function readFullStore(ss) {
         updated_at: row[13] ? String(row[13]) : new Date().toISOString(),
         kind: rift ? 'rift' : undefined,
         rift: rift || undefined,
-        server_id: row[15] ? String(row[15]) : undefined
+        server_id: row[15] ? String(row[15]) : undefined,
+        alert_sound: row[16] ? String(row[16]) : undefined
       });
     }
   }
@@ -446,6 +472,7 @@ function readFullStore(ss) {
   var eSheet = ss.getSheetByName(SHEET_EVENTS);
   if (eSheet && eSheet.getLastRow() > 1) {
     var eValues = eSheet.getDataRange().getValues();
+    var zone = ss.getSpreadsheetTimeZone();
     for (var j = 1; j < eValues.length; j++) {
       var erow = eValues[j];
       if (!erow[0]) continue;
@@ -453,10 +480,10 @@ function readFullStore(ss) {
         id: Number(erow[0]),
         name: String(erow[1]),
         location: String(erow[2]),
-        event_time: String(erow[3]),
+        event_time: cellText(erow[3], 'HH:mm', zone),
         occurs_on: String(erow[4]).split(',').map(function(s) { return s.trim(); }),
         auto_done_minutes: Number(erow[5]) || 10,
-        done_on: erow[6] ? String(erow[6]) : null,
+        done_on: erow[6] ? cellText(erow[6], 'yyyy-MM-dd', zone) : null,
         pinned_alive: String(erow[7]) === 'YES',
         next_spawn: erow[8] ? String(erow[8]) : null,
         color: erow[9] ? String(erow[9]).trim() : null,
@@ -713,15 +740,38 @@ var LOG_VISIBLE = 8;
 var LOG_MAIN_SERVER = 'Main'; // the main server, whatever it is called (server moves change nothing)
 var LOG_DAY_NAMES = ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
+// Time-driven triggers are sometimes refused by getActiveSpreadsheet() ("no permission to
+// access the requested document", seen 19/11/2026 00:00-00:09). Open the sheet by its file ID
+// instead; the ID is remembered whenever the web app runs (doGet/doPost).
+function rememberTrackerSpreadsheet(ss) {
+  try {
+    var props = PropertiesService.getScriptProperties();
+    if (ss && props.getProperty('TRACKER_SPREADSHEET_ID') !== ss.getId()) props.setProperty('TRACKER_SPREADSHEET_ID', ss.getId());
+  } catch (e) {}
+}
+
+function getTrackerSpreadsheet() {
+  var id = PropertiesService.getScriptProperties().getProperty('TRACKER_SPREADSHEET_ID');
+  if (id) {
+    try { return SpreadsheetApp.openById(id); } catch (e) { console.warn('openById failed: ' + e); }
+  }
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  rememberTrackerSpreadsheet(ss);
+  return ss;
+}
+
+var LOG_LAST_HOUR = 1; // retry every minute from 00:00 to 01:59 (the server accepts the reset until 01:59)
+
 function invasionLogTick(props, tickUrl, secret, force) {
   var now = new Date();
-  // The run just after midnight logs the day that has just ended.
-  var ended = new Date(now.getTime() - 60 * 60 * 1000);
   var hour = Number(Utilities.formatDate(now, LOG_TZ, 'H'));
+  var minute = Number(Utilities.formatDate(now, LOG_TZ, 'm'));
+  // The day that has just ended: one minute before this midnight (works for any run until 01:59).
+  var ended = new Date(now.getTime() - (hour * 60 + minute + 1) * 60 * 1000);
   var endedDay = Number(Utilities.formatDate(ended, LOG_TZ, 'u'));
   var dateKey = Utilities.formatDate(force ? now : ended, LOG_TZ, 'yyyy-MM-dd');
   if (!force) {
-    if (hour !== 0 || LOG_DAYS.indexOf(endedDay) === -1) return;
+    if (hour > LOG_LAST_HOUR || LOG_DAYS.indexOf(endedDay) === -1) return;
     if (props.getProperty('INVASION_LOG_DONE') === dateKey) {
       // Log already saved tonight: make sure the invasion reset has run too.
       if (props.getProperty('INVASION_RESET_DONE') !== dateKey) resetInvasionAfterLog(props, tickUrl, secret, dateKey);
@@ -741,7 +791,7 @@ function invasionLogTick(props, tickUrl, secret, force) {
   }
   var data = JSON.parse(response.getContentText());
   var day = force ? now : ended;
-  writeInvasionLog(SpreadsheetApp.getActiveSpreadsheet(), data, day);
+  writeInvasionLog(getTrackerSpreadsheet(), data, day);
   props.setProperty('INVASION_LOG_DONE', dateKey);
   // Owner's rule: after the scheduled log is saved, hide invasion bosses and clear their
   // times until Admin shows them again. Never on the manual test run (runInvasionLogNow).

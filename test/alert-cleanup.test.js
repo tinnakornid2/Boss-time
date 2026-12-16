@@ -100,9 +100,16 @@ test('dashboard bundle: banner follows urgent, and a heard announcement is not p
 });
 
 test('each Admin change and its live event are one Firebase write, with no announcement text in the event', async () => {
-    const names = ['syncAllBosses', 'syncAllEvents', 'syncBossUpdates', 'syncSettingsUpdates'];
+    const names = ['syncBossUpdates', 'syncSettingsUpdates'];
     const saved = Object.fromEntries(names.map(n => [n, firebase[n]]));
     const writes = [];
+    const ready = firebase.isReady;
+    const transaction = firebase.transactionTracker;
+    firebase.transactionTracker = async (edit) => {
+        const root = { ...db.getStore(), ...edit(db.getStore()) };
+        writes.push({ n: 'transactionTracker', extra: { liveEvent: root.liveEvent, recentLiveEvents: root.recentLiveEvents } });
+        return { ok: true, root };
+    };
     for (const n of names) firebase[n] = async (data, extra) => { writes.push({ n, extra }); return true; };
     const server = app.listen(0);
     const call = (method, url, body) => fetch(`http://127.0.0.1:${server.address().port}${url}`, {
@@ -122,12 +129,15 @@ test('each Admin change and its live event are one Firebase write, with no annou
         const boss = await db.createBoss({ name: 'Gone', interval: 60 });
         const event = await db.createEvent({ name: 'Skip me', event_time: '23:00', occurs_on: ['monday'] });
         writes.length = 0;
+        db._test.applyRemoteStore(JSON.parse(JSON.stringify(db.getStore())));
+        firebase.isReady = () => true;
+        firebase.roundTrip = async () => true;
         await call('DELETE', `/bosses/${boss.id}`);
-        one('syncAllBosses', 'data_changed');
+        one('transactionTracker', 'data_changed');
         await call('PUT', `/events/${event.id}`, { mark_skipped: true });
-        one('syncAllEvents', 'data_changed');
+        one('transactionTracker', 'data_changed');
         await call('DELETE', `/events/${event.id}`);
-        one('syncAllEvents', 'data_changed');
+        one('transactionTracker', 'data_changed');
         await call('PUT', '/settings/invasion-visibility', { hide_invasion_bosses: true });
         one('syncSettingsUpdates', 'data_changed');
         await call('POST', '/announcement', { message: 'guild secret', urgent: true });

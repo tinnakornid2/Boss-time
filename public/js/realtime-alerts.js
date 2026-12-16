@@ -1893,6 +1893,15 @@ function ensureDownloadAppButton() {
             return nativeXhrOpen.call(this, method, ...rest);
         };
     }
+    // Several buttons send a change without looking at the reply: say so when it was not saved.
+    function noticeNotSaved(response) {
+        response.json().then(body => {
+            if (!body?.notSaved) return;
+            const [th, en] = String(body.message).split(' / ');
+            showNotice(getLanguage() === 'th' ? th : en || th, true);
+        }).catch(() => {});
+    }
+
     window.fetch = async function (...args) {
         const requestUrl = String(args[0]?.url || args[0] || '');
         const isRead = isReadMethod(args[1]?.method || args[0]?.method);
@@ -1911,7 +1920,8 @@ function ensureDownloadAppButton() {
             window.location.href = '/login';
             return response;
         }
-        if (requestUrl.includes('/settings/invasion-visibility')) {
+        if (isChange && response.status === 503) noticeNotSaved(response.clone());
+        if (requestUrl.includes('/settings/invasion-visibility') && response.ok) {
             try {
                 const bodyStr = args[1]?.body;
                 if (bodyStr) {

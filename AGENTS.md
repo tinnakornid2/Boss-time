@@ -36,6 +36,9 @@ Read this file completely before changing the project. This is a production boss
 - Never expose raw Firebase error messages or credential details through the health endpoint or status UI.
 - Passwords must survive deploys. Until an instance has loaded the cloud snapshot its cache is the bundled `store.json` (old passwords and timers), so on Vercel: refuse every write with 503, refuse logins with a "server is starting" message, and never call `updateSettings` from that cache.
 - Settings writes are per key (`syncSettingsUpdates`); never write the whole `settings` object.
+- A change is a success only when Firebase confirmed it: every mutation in `server/db.js` goes through `confirmSaved` or `editLists`, which put the cache back and throw `CLOUD_WRITE_FAILED` (answered as 503 "not saved" by the error handler at the end of `server/server.js`). Housekeeping nobody asked for uses `background: true`.
+- Adding, deleting or editing list items (bosses, events) runs through `editLists` → `firebase.transactionTracker` on the current cloud data, never by writing the cached list back. Before each change the server makes one empty read (`firebase.roundTrip`) so an instance that was asleep catches up; never do that for reads or polls.
+- A full Firebase snapshot without a key means the list is empty (Firebase stores no empty lists).
 - Seed Firebase only when its root is confirmed `null` (`seedFullStoreIfEmpty`, a transaction). A read error is not an empty database: `fetchOnce` throws and nothing is written.
 
 ## Roles and settings
@@ -78,6 +81,9 @@ Read this file completely before changing the project. This is a production boss
 - Sessions are signed, HttpOnly, Secure in production, SameSite=Lax, and persist for 30 days.
 - Session signing material must be stable across Vercel instances. Never include app version, random startup values, or instance-specific values in the signing key.
 - Passwords use scrypt hashes. Never document or log real passwords.
+- `POST /login` is the only login and `POST /api/settings/passwords` (Admin) the only way to change the Admin or main Member password. The old `/api/auth` routes were removed because a Member could change the Admin password there; never bring them back.
+- Every login password is different (Admin, Member, each server's Member, guest passes; `passwordInUse`), because the login finds the role from the password alone.
+- A settings reply goes through `withoutSecrets`: no password, hash, token or webhook at any depth, not even to Admin.
 - The login password field must submit with Enter as well as the button.
 
 ## Change procedure
@@ -109,6 +115,8 @@ Before production deployment:
 - Parallel mirroring: Every boss/event/settings mutation is asynchronously mirrored to Google Sheets via `server/google-sheets.js` and `google_apps_script/Code.gs`.
 - Zero Countdown Traffic: Never mirror countdown ticks or second-level loops to Google Sheets.
 - Auto-Failover: If Firebase suffers quota exhaustion or service outage, `db.getActiveSource()` resolves to `'google-sheets'`, and the backend dynamically serves/fetches store snapshots from Google Sheets.
+- View-only: while an instance runs from the Google Sheets copy every change is refused (`BACKUP_READ_ONLY`) and only devices already logged in can view; the sheet holds `sessionChecks` (fingerprints), never password hashes. An instance that starts during an outage knows the sheet only from the Vercel variables `GOOGLE_SCRIPT_WEBAPP_URL` and `GOOGLE_SCRIPT_SECRET_TOKEN`.
+- Nothing secret goes to the sheet: `server/private-settings.js` removes passwords, hashes, tokens and webhooks at any depth before mirroring.
 - Active Source Indicator: `/poll` returns dynamic `source`. Top-bar badge visually renders `☁️ Firebase Live`, `📊 Google Sheets`, or `💾 Local Mode`.
 - PIN Security: Google Sheets configuration in settings requires PIN verification on every Sheets route (verify, save, test, sync). The PIN is stored only as a scrypt hash; set `GOOGLE_SHEETS_PIN_HASH` in Vercel to rotate it. Never document or commit the plaintext PIN.
 - Sheets token: never in the repository (it is public). Apps Script reads `SHEETS_SECRET_TOKEN` from Script Properties and refuses every request while it is missing or shorter than 16 characters; the server uses the saved Sheets setting or `GOOGLE_SCRIPT_SECRET_TOKEN`, with no built-in fallback. The settings form never shows the token (blank = keep) and can generate one (🎲). Test connection passes only when `ping` returns `tokenVerified: true`.

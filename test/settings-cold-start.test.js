@@ -13,7 +13,7 @@ test('settings writes touch only the changed keys, never the whole settings obje
     });
     assert.deepEqual(firebase.settingsUpdatePayload({ 'bad/key': 1, 'a.b': 2 }), {});
     const dbSource = fs.readFileSync(path.join(__dirname, '../server/db.js'), 'utf8');
-    assert.match(dbSource, /await firebase\.syncSettingsUpdates\(updates, live\)/);
+    assert.match(dbSource, /await confirmSaved\(firebase\.syncSettingsUpdates\(updates, live\), undo\)/);
     assert.doesNotMatch(dbSource, /firebase\.syncSettings\(store\.settings\)/);
 });
 

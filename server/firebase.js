@@ -10,6 +10,46 @@ let serviceAccountPathUsed = null;
 let lastErrorCode = null;
 let lastErrorAt = null;
 let lastSuccessfulOperationAt = null;
+let onTrackerData = null;
+let listening = false;
+let lastListenAt = 0;
+const LISTEN_RETRY_MS = 60 * 1000;
+
+// Without a connection the SDK keeps a write queued and its promise never settles, so the request
+// would hang until Vercel kills it. After this long the write counts as not confirmed.
+const WRITE_TIMEOUT_MS = 8000;
+function confirmed(promise, what = 'write') {
+    let timer;
+    const timeout = new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`Firebase ${what} timeout`)), WRITE_TIMEOUT_MS);
+    });
+    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+// The tracker listener. Firebase cancels it on a quota or permission error; ensureListening()
+// starts it again, at most once a minute and only then, so a healthy instance adds no traffic.
+function listen() {
+    if (listening || !dbRef || typeof onTrackerData !== 'function') return;
+    listening = true;
+    lastListenAt = Date.now();
+    dbRef.on('value', (snapshot) => {
+        const val = snapshot.val();
+        if (val) {
+            if (val.resetTimeConfigs) {
+                val.resetTimeConfigs = decodeFirebaseKeys(val.resetTimeConfigs);
+            }
+            recordFirebaseSuccess();
+            onTrackerData(val);
+        }
+    }, (err) => {
+        listening = false;
+        recordFirebaseError('listener', err);
+    });
+}
+
+function ensureListening() {
+    if (!listening && Date.now() - lastListenAt >= LISTEN_RETRY_MS) listen();
+}
 
 function classifyFirebaseError(error) {
     const detail = `${error?.code || ''} ${error?.message || error || ''}`.toLowerCase();
@@ -256,20 +296,8 @@ function init(onRemoteDataChange) {
         console.log('====================================================');
 
         // Set up real-time listener
-        if (typeof onRemoteDataChange === 'function') {
-            dbRef.on('value', (snapshot) => {
-                const val = snapshot.val();
-                if (val) {
-                    if (val.resetTimeConfigs) {
-                        val.resetTimeConfigs = decodeFirebaseKeys(val.resetTimeConfigs);
-                    }
-                    recordFirebaseSuccess();
-                    onRemoteDataChange(val);
-                }
-            }, (err) => {
-                recordFirebaseError('listener', err);
-            });
-        }
+        onTrackerData = onRemoteDataChange;
+        listen();
 
         return true;
     } catch (err) {
@@ -343,16 +371,32 @@ async function seedFullStoreIfEmpty(store) {
     }
 }
 
-// Sync specific boss update
-async function syncBoss(bossIndex, bossData) {
-    if (!isReady()) return false;
+// A change to the shape of the lists (add or delete a boss or an event, edit an event) runs on the
+// current cloud data, not on this instance's cache: two Admins working at the same time can no
+// longer overwrite each other or bring a deleted item back. edit(root) returns the changed
+// top-level keys, or nothing to write nothing. Rare Admin actions only, never on a timer.
+async function transactionTracker(edit) {
+    if (!isReady()) return { ok: false, root: null };
     try {
-        await dbRef.update(revisionUpdate({ [`bosses/${bossIndex}`]: bossData }));
+        const result = await confirmed(dbRef.transaction(current => {
+            if (current === null) return null; // not cached yet: the server runs it again
+            const changes = edit(current);
+            if (!changes) return;
+            return {
+                ...current,
+                ...changes,
+                meta: {
+                    ...(current.meta || {}),
+                    dataRevision: (Number(current.meta?.dataRevision) || 0) + 1,
+                    updatedAt: Date.now()
+                }
+            };
+        }));
         recordFirebaseSuccess();
-        return true;
+        return { ok: true, root: result.committed ? result.snapshot.val() : null };
     } catch (e) {
-        recordFirebaseError('syncBoss', e);
-        return false;
+        recordFirebaseError('transactionTracker', e);
+        return { ok: false, root: null };
     }
 }
 
@@ -365,7 +409,7 @@ async function syncBossUpdates(changes, extra = {}) {
             payload[`bosses/${index}`] = boss;
         }
         if (Object.keys(payload).length === 0) return true;
-        await dbRef.update(revisionUpdate({ ...payload, ...extra }));
+        await confirmed(dbRef.update(revisionUpdate({ ...payload, ...extra })));
         recordFirebaseSuccess();
         return true;
     } catch (e) {
@@ -374,34 +418,15 @@ async function syncBossUpdates(changes, extra = {}) {
     }
 }
 
-// One atomic RTDB write for a new game server: its bosses and the events together. As two writes,
-// the first one's echo (the realtime listener) replaced the cache with the old event list before
-// the second was sent, so the copied events were lost (2026-12-15).
-async function syncServerCopy(bossChanges, allEvents) {
-    if (!isReady()) return false;
-    try {
-        const payload = {};
-        for (const [index, boss] of Object.entries(bossChanges || {})) payload[`bosses/${index}`] = boss;
-        if (allEvents) payload.allEvents = allEvents;
-        if (Object.keys(payload).length === 0) return true;
-        await dbRef.update(revisionUpdate(payload));
-        recordFirebaseSuccess();
-        return true;
-    } catch (e) {
-        recordFirebaseError('syncServerCopy', e);
-        return false;
-    }
-}
-
 // One atomic RTDB write: update the changed boss and publish a tiny event.
 async function syncBossAndLiveEvent(bossIndex, bossData, liveEvent, recentLiveEvents) {
     if (!isReady()) return false;
     try {
-        await dbRef.update(revisionUpdate({
+        await confirmed(dbRef.update(revisionUpdate({
             [`bosses/${bossIndex}`]: bossData,
             liveEvent,
             recentLiveEvents
-        }));
+        })));
         recordFirebaseSuccess();
         return true;
     } catch (e) {
@@ -413,24 +438,11 @@ async function syncBossAndLiveEvent(bossIndex, bossData, liveEvent, recentLiveEv
 async function syncLiveEvent(liveEvent, recentLiveEvents) {
     if (!isReady()) return false;
     try {
-        await dbRef.update(revisionUpdate({ liveEvent, recentLiveEvents }));
+        await confirmed(dbRef.update(revisionUpdate({ liveEvent, recentLiveEvents })));
         recordFirebaseSuccess();
         return true;
     } catch (e) {
         recordFirebaseError('syncLiveEvent', e);
-        return false;
-    }
-}
-
-// Sync entire bosses list
-async function syncAllBosses(bosses, extra = {}) {
-    if (!isReady()) return false;
-    try {
-        await dbRef.update(revisionUpdate({ bosses, ...extra }));
-        recordFirebaseSuccess();
-        return true;
-    } catch (e) {
-        recordFirebaseError('syncAllBosses', e);
         return false;
     }
 }
@@ -440,7 +452,7 @@ async function syncAllBosses(bosses, extra = {}) {
 async function transactionBosses(transform) {
     if (!isReady()) return { committed: false, value: null };
     try {
-        const result = await dbRef.transaction(currentRoot => {
+        const result = await confirmed(dbRef.transaction(currentRoot => {
             if (!currentRoot?.bosses) return;
             const bosses = transform(currentRoot.bosses);
             if (!bosses) return;
@@ -453,7 +465,7 @@ async function transactionBosses(transform) {
                     updatedAt: Date.now()
                 }
             };
-        });
+        }));
         recordFirebaseSuccess();
         return {
             committed: result.committed,
@@ -466,24 +478,11 @@ async function transactionBosses(transform) {
     }
 }
 
-// Sync events
-async function syncAllEvents(allEvents, extra = {}) {
-    if (!isReady()) return false;
-    try {
-        await dbRef.update(revisionUpdate({ allEvents, ...extra }));
-        recordFirebaseSuccess();
-        return true;
-    } catch (e) {
-        recordFirebaseError('syncAllEvents', e);
-        return false;
-    }
-}
-
 // Sync reset configs
 async function syncResetConfigs(configs) {
     if (!isReady()) return false;
     try {
-        await dbRef.update(revisionUpdate({ resetTimeConfigs: encodeFirebaseKeys(configs) }));
+        await confirmed(dbRef.update(revisionUpdate({ resetTimeConfigs: encodeFirebaseKeys(configs) })));
         recordFirebaseSuccess();
         return true;
     } catch (e) {
@@ -496,7 +495,7 @@ async function syncResetConfigs(configs) {
 async function syncSettings(settings) {
     if (!isReady()) return false;
     try {
-        await dbRef.update(revisionUpdate({ settings }));
+        await confirmed(dbRef.update(revisionUpdate({ settings })));
         recordFirebaseSuccess();
         return true;
     } catch (e) {
@@ -522,7 +521,7 @@ async function syncSettingsUpdates(updates, extra = {}) {
     const payload = settingsUpdatePayload(updates);
     if (Object.keys(payload).length === 0) return true;
     try {
-        await dbRef.update(revisionUpdate({ ...payload, ...extra }));
+        await confirmed(dbRef.update(revisionUpdate({ ...payload, ...extra })));
         recordFirebaseSuccess();
         return true;
     } catch (e) {
@@ -535,7 +534,7 @@ async function syncSettingsUpdates(updates, extra = {}) {
 async function syncSavedMaintenanceEndTime(time) {
     if (!isReady()) return false;
     try {
-        await dbRef.update(revisionUpdate({ savedMaintenanceEndTime: time }));
+        await confirmed(dbRef.update(revisionUpdate({ savedMaintenanceEndTime: time })));
         recordFirebaseSuccess();
         return true;
     } catch (e) {
@@ -548,7 +547,7 @@ async function syncSavedMaintenanceEndTime(time) {
 async function syncKillHistory(killHistory) {
     if (!isReady()) return false;
     try {
-        await dbRef.update(revisionUpdate({ killHistory }));
+        await confirmed(dbRef.update(revisionUpdate({ killHistory })));
         recordFirebaseSuccess();
         return true;
     } catch (e) {
@@ -564,11 +563,11 @@ async function syncOutsideTracker(path, value) {
     if (!isReady()) return false;
     try {
         const trackerKey = dbRef.key;
-        await dbRef.root.update({
+        await confirmed(dbRef.root.update({
             [path]: value,
             [`${trackerKey}/meta/dataRevision`]: ServerValue.increment(1),
             [`${trackerKey}/meta/updatedAt`]: ServerValue.TIMESTAMP
-        });
+        }));
         recordFirebaseSuccess();
         return true;
     } catch (e) {
@@ -589,10 +588,26 @@ function watchOutsideTracker(path, onValue) {
     return () => ref.off('value', handler);
 }
 
+// One round trip to Firebase, reading a path that holds nothing. Vercel freezes an idle instance
+// and its cache misses every change made meanwhile. After the freeze the SDK first brings the
+// listener up to date and only then answers this read, so a true result means a current cache.
+async function roundTrip() {
+    if (!isReady()) return true;
+    ensureListening();
+    try {
+        await confirmed(dbRef.root.child('round_trip').once('value'), 'read');
+        recordFirebaseSuccess();
+        return true;
+    } catch (e) {
+        recordFirebaseError('roundTrip', e);
+        return false;
+    }
+}
+
 async function fetchOnce() {
     if (!isReady()) return null;
     try {
-        const snap = await dbRef.once('value');
+        const snap = await confirmed(dbRef.once('value'), 'read');
         const val = snap.val();
         if (val && val.resetTimeConfigs) {
             val.resetTimeConfigs = decodeFirebaseKeys(val.resetTimeConfigs);
@@ -618,14 +633,13 @@ module.exports = {
     syncOutsideTracker,
     watchOutsideTracker,
     syncFullStore,
-    syncBoss,
     syncBossUpdates,
     syncBossAndLiveEvent,
     syncLiveEvent,
-    syncAllBosses,
     transactionBosses,
-    syncAllEvents,
-    syncServerCopy,
+    transactionTracker,
+    ensureListening,
+    roundTrip,
     syncResetConfigs,
     syncSettings,
     syncSettingsUpdates,
