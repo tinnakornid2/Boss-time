@@ -58,6 +58,7 @@ Read this file completely before changing the project. This is a production boss
 - Admin double-clicking a boss name toggles the shared pre-spawn alert. When enabled, it flashes for at most five minutes; double-clicking again clears it immediately, and reloading must not replay the same alert sound.
 - Any action that starts, restarts, advances, unsets, or resets a boss timer must clear `pre_spawned`, `pre_spawn_expires_at`, and `alerted_by` in the same boss update. This stops flashing immediately on every screen without adding timer-based Firebase traffic.
 - Keep sound queuing and event deduplication so rapid updates do not lose or duplicate sounds.
+- Owner's rule 2026-12-16: bosses and events whose spawn times are within 1 minute of each other play each sound once (`playSpawnSound`, compared by spawn time from the one that sounded). "Soon" and "spawned" are separate rounds, and a special boss's own sound is always its own round. Messages are never grouped. Double-click, PURPLE and announcement sounds are never held back.
 - A Member can receive alerts but cannot initiate shared alerts.
 - A poll snapshot is the whole list: a boss or event missing from it (deleted, done or skipped today) is dropped from the page at once, so it never alerts at its old time.
 - Live events are judged fresh by the server clock, never the device clock.

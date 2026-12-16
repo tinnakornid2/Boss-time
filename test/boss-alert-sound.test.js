@@ -101,7 +101,7 @@ test('alert before spawn: a rift uses its Admin sound; normal, invasion and even
     assert.equal(pick({ kind: 'rift', alert_sound: 'warHorn' }, 'event'), 'bell');
     stored = null;
     assert.equal(pick({}, 'boss'), 'alert');
-    assert.match(src, /playSound\(soundPath\(alertBeforeSoundKey\(item, kind\), '\/alert\.mp3'\)\)/);
+    assert.match(src, /playSpawnSound\('soon', soundPath\(alertBeforeSoundKey\(item, kind\), '\/alert\.mp3'\), spawnAt\)/);
     assert.ok(!src.includes('attachBossSoundPickerToDialog'), 'no sound picker in the normal Edit Boss dialog');
 });
 

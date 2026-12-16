@@ -75,6 +75,8 @@
         streamConnected: false,
         streamFailed: false,
         alerted: new Set(),
+        // "soon|/alert.mp3" -> spawn time (ms) of the boss or event that last sounded (playSpawnSound).
+        soundGroups: new Map(),
         initialAlertScanDone: false,
         lastPlayedAt: 0,
         serverOffset: 0,
@@ -3172,6 +3174,17 @@ function ensureDownloadAppButton() {
         }
     }
 
+    // Owner's rule 2026-12-16: bosses and events that spawn within 1 minute of each other sound
+    // once. "soon" and "spawned" are separate rounds, and so is a special boss's own sound. Spawn
+    // times are compared, not play times, so every screen groups the same way.
+    const SOUND_GROUP_MS = 60 * 1000;
+    function playSpawnSound(stage, path, spawnAt) {
+        const key = `${stage}|${path}`;
+        if (Math.abs(spawnAt - state.soundGroups.get(key)) <= SOUND_GROUP_MS) return;
+        state.soundGroups.set(key, spawnAt);
+        playSound(path);
+    }
+
     function checkScheduledAlerts() {
         const now = Date.now() + state.serverOffset;
         const threshold = Number(setting('alertBeforeMinutes', 1)) * 60000;
@@ -3210,7 +3223,7 @@ function ensureDownloadAppButton() {
             // dashboard's copies are disabled by scripts/patch-dashboard-alert-audio.js.
             if (diff > 0 && diff <= threshold && !state.alerted.has(preKey)) {
                 state.alerted.add(preKey);
-                playSound(soundPath(alertBeforeSoundKey(item, kind), '/alert.mp3'));
+                playSpawnSound('soon', soundPath(alertBeforeSoundKey(item, kind), '/alert.mp3'), spawnAt);
                 const minLeft = Math.max(1, Math.ceil(diff / 60000));
                 const alertInfo = getItemAlertDisplay(item, kind);
                 showNotice(
@@ -3236,7 +3249,7 @@ function ensureDownloadAppButton() {
                 if (kind === 'boss' && item.kind === 'rift' && !item.pinned_alive) continue;
                 const selected = justSpawnedSoundKey();
                 if (selected !== 'off') {
-                    playSound(selected === 'default' ? '/just-spawned.mp3' : soundPath(selected, '/just-spawned.mp3'));
+                    playSpawnSound('spawned', selected === 'default' ? '/just-spawned.mp3' : soundPath(selected, '/just-spawned.mp3'), spawnAt);
                 }
                 const alertInfo = getItemAlertDisplay(item, kind);
                 showNotice(

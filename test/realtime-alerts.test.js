@@ -170,7 +170,7 @@ test('checkScheduledAlerts triggers showNotice for both bosses and events regard
 
     assert.match(alertsSource, /left:12px;bottom:12px;right:auto;top:auto/);
     assert.match(alertsSource, /Notification\.permission === 'granted'/);
-    assert.match(alertsSource, /playSound\(soundPath\(alertBeforeSoundKey\(item, kind\), '\/alert\.mp3'\)\)/);
+    assert.match(alertsSource, /playSpawnSound\('soon', soundPath\(alertBeforeSoundKey\(item, kind\), '\/alert\.mp3'\), spawnAt\)/);
 });
 test('Realtime alerts stack multiple toasts vertically with earlier boss floating upward', () => {
     const alertsSource = fs.readFileSync(
