@@ -495,12 +495,25 @@
         } catch (_) { return null; }
     }
 
+    // Opened from Settings → Rift, this sits outside the Settings window (Radix Dialog), which sets
+    // pointer-events:none on <body>, pulls focus back into itself and closes on a press outside
+    // (2026-12-19: the fields took no typing). So this overlay takes pointer events itself, its
+    // events stop here, and focus moving into it is not handed back to the Settings window.
+    const SHIELDED = ['focusin', 'focusout', 'pointerdown', 'mousedown', 'touchstart', 'touchmove', 'wheel'];
     function dialog(form) {
         const old = document.getElementById('rift-time-dialog');
-        if (old) old.remove();
-        const overlay = h('div', { id: 'rift-time-dialog', role: 'dialog', 'aria-modal': 'true', style: 'position:fixed;inset:0;z-index:100002;background:rgba(0,0,0,.6);display:flex;padding:16px;overflow-y:auto', onclick: (e) => { if (e.target === overlay) overlay.remove(); } }, form);
+        if (old && old.closeDialog) old.closeDialog();
+        else if (old) old.remove();
+        let close = () => {};
+        const overlay = h('div', { id: 'rift-time-dialog', role: 'dialog', 'aria-modal': 'true', style: 'position:fixed;inset:0;z-index:100002;background:rgba(0,0,0,.6);display:flex;padding:16px;overflow-y:auto;pointer-events:auto', onclick: (e) => { if (e.target === overlay) close(); } }, form);
+        const stop = (e) => e.stopPropagation();
+        for (const type of SHIELDED) overlay.addEventListener(type, stop);
+        const keepFocus = (e) => { if (e.relatedTarget && overlay.contains(e.relatedTarget)) e.stopImmediatePropagation(); };
+        window.addEventListener('focusout', keepFocus, true);
+        close = () => { window.removeEventListener('focusout', keepFocus, true); overlay.remove(); };
+        overlay.closeDialog = close;
         document.body.appendChild(overlay);
-        return () => overlay.remove();
+        return close;
     }
 
     // The last PURPLE notification time (set by POST /api/rift/opened), shown in Edit and 🕒 for
