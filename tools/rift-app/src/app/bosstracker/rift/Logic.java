@@ -16,6 +16,11 @@ final class Logic {
         return (text.contains("มัลลุค") && text.contains("ปรากฏ")) || text.toLowerCase(Locale.ROOT).contains("maluk");
     }
 
+    /** Android delivers every notification still in the list again whenever it regroups them; the post time stays. */
+    static boolean isOld(long now, long postedAt) {
+        return now - postedAt > BACKLOG;
+    }
+
     /** null = send it, otherwise why not. sinceBoot and quietUntil use the time since boot. */
     static String skipReason(long sinceBoot, long quietUntil) {
         if (sinceBoot < BACKLOG) return "เพิ่งเปิดเครื่อง: อาจเป็นแจ้งเตือนเก่า ไม่ส่ง";

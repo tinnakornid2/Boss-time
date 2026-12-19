@@ -56,6 +56,8 @@ public class PurpleListener extends NotificationListenerService {
         Bundle extras = sbn.getNotification().extras;
         CharSequence text = extras.getCharSequence(Notification.EXTRA_TEXT);
         if (!Logic.isMalukOpened(sbn.getPackageName(), text == null ? null : text.toString())) return;
+        long when = sbn.getNotification().when;
+        if (Logic.isOld(System.currentTimeMillis(), when > 0 ? when : sbn.getPostTime())) return;
         long now = SystemClock.elapsedRealtime();
         Long before = handled.get(sbn.getKey());
         if (before != null && now - before < Logic.REPEAT) return; // the same notification updated

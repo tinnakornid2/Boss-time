@@ -8,7 +8,7 @@ T=${ANDROID_TOOLS:-D:/android-build-tools}
 OUT=${OUT:-D:/BossTracker-Rift-App}
 export JAVA_HOME=$(ls -d "$T"/jdk/*/ | head -1)
 JDK="${JAVA_HOME}bin"; BT=$(ls -d "$T"/build-tools/*/ | head -1); JAR=$(ls "$T"/platform/*/android.jar | head -1)
-VERSION=1
+VERSION=2
 W=$(mktemp -d); W=$(cygpath -m "$W"); trap 'rm -rf "$W"' EXIT
 mkdir -p "$W/src" "$W/classes" "$W/gen" "$OUT"
 cp -r src/* "$W/src/"; cp AndroidManifest.xml "$W/"
