@@ -51,9 +51,17 @@ public class PurpleListener extends NotificationListenerService {
         rebind(this);
     }
 
-    /** Android binds the listener again only when asked; harmless while it is bound. */
+    /**
+     * Android binds the listener again only when asked. After MuMu restarts it tries twice while the
+     * user is not started yet, then ignores requestRebind ("a previous rebind attempt was made").
+     * Switching the component off and on makes it bind afresh (20/12, tested in MuMu).
+     */
     static void rebind(Context context) {
-        requestRebind(new ComponentName(context, PurpleListener.class));
+        ComponentName me = new ComponentName(context, PurpleListener.class);
+        android.content.pm.PackageManager pm = context.getPackageManager();
+        pm.setComponentEnabledSetting(me, android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DISABLED, android.content.pm.PackageManager.DONT_KILL_APP);
+        pm.setComponentEnabledSetting(me, android.content.pm.PackageManager.COMPONENT_ENABLED_STATE_DEFAULT, android.content.pm.PackageManager.DONT_KILL_APP);
+        requestRebind(me);
     }
 
     @Override public void onNotificationPosted(StatusBarNotification sbn) {
