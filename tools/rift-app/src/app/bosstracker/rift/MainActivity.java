@@ -65,7 +65,16 @@ public class MainActivity extends Activity {
         setContentView(scroll);
     }
 
-    @Override protected void onResume() { super.onResume(); store.listen(changed); refresh(); }
+    @Override protected void onResume() {
+        super.onResume();
+        store.listen(changed);
+        // Allowed but not connected (it stayed that way after a restart on 18/12): ask Android again.
+        if (allowed() && !PurpleListener.connected) {
+            store.add("ยังไม่ได้เชื่อมกับแจ้งเตือน: ขอเชื่อมอีกครั้ง");
+            PurpleListener.rebind(this);
+        }
+        refresh();
+    }
     @Override protected void onPause() { store.unlisten(changed); super.onPause(); }
 
     private boolean allowed() {

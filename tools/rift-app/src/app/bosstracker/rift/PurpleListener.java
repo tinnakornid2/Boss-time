@@ -48,7 +48,12 @@ public class PurpleListener extends NotificationListenerService {
 
     @Override public void onListenerDisconnected() {
         connected = false;
-        requestRebind(new ComponentName(this, PurpleListener.class));
+        rebind(this);
+    }
+
+    /** Android binds the listener again only when asked; harmless while it is bound. */
+    static void rebind(Context context) {
+        requestRebind(new ComponentName(context, PurpleListener.class));
     }
 
     @Override public void onNotificationPosted(StatusBarNotification sbn) {
