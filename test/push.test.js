@@ -113,22 +113,22 @@ test('bosses due in the same minute are grouped into one short message', () => {
     const [alert] = due(items, prefs({ atSpawn: false }), SPAWN - 6 * MIN, SPAWN - 5 * MIN);
     assert.equal(alert.items.length, 2);
     assert.deepEqual(push.buildAlertMessage(alert, 'en'), { ...push.buildAlertMessage(alert, 'en'), title: '⏳ Orfen, Valefar in 5 min', body: '21:30 · 21:30' });
-    assert.equal(push.buildAlertMessage(alert, 'th').title, '⏳ Orfen, Valefar อีก 5 นาที');
+    assert.equal(push.buildAlertMessage(alert, 'th').title, '⏳ ออร์เฟน, เทมเพสต์ อีก 5 นาที');
 });
 
-test('short messages in English and Thai keep boss names untranslated', () => {
+test('short messages in English and Thai show the boss name in that language', () => {
     const items = push.collectItems({ bosses: [boss()], nowMs: SPAWN - 5 * MIN, calculateBossAutoAdvance });
     const [pre] = due(items, prefs({ atSpawn: false }), SPAWN - 6 * MIN, SPAWN - 5 * MIN);
     assert.equal(push.buildAlertMessage(pre, 'en').title, '⏳ Valefar in 5 min');
     assert.equal(push.buildAlertMessage(pre, 'en').body, 'Spawns at 21:30', 'spawn time only, no location');
-    assert.equal(push.buildAlertMessage(pre, 'th').title, '⏳ Valefar อีก 5 นาที');
+    assert.equal(push.buildAlertMessage(pre, 'th').title, '⏳ เทมเพสต์ อีก 5 นาที');
     assert.equal(push.buildAlertMessage(pre, 'th').body, 'เกิด 21:30');
     const [now] = due(items, prefs({ leads: [] }), SPAWN - MIN, SPAWN);
     assert.equal(push.buildAlertMessage(now, 'en').title, '🔥 Valefar has spawned');
     assert.equal(push.buildAlertMessage(now, 'en').body, '21:30');
-    assert.equal(push.buildAlertMessage(now, 'th').title, '🔥 Valefar เกิดแล้ว');
+    assert.equal(push.buildAlertMessage(now, 'th').title, '🔥 เทมเพสต์ เกิดแล้ว');
     assert.equal(push.buildAdminMessage(boss(), 'en').title, '⚡ About to spawn: Valefar');
-    assert.equal(push.buildAdminMessage(boss(), 'th').title, '⚡ กำลังจะเกิด Valefar');
+    assert.equal(push.buildAdminMessage(boss(), 'th').title, '⚡ กำลังจะเกิด เทมเพสต์');
     assert.equal(push.buildAlertMessage(pre, 'en').tag, push.buildAlertMessage(pre, 'th').tag, 'same alert, same tag');
 });
 
@@ -157,12 +157,12 @@ test('tick sends each alert once, honours preferences, and skips logged-out devi
         await push.tick({ ...args, nowMs: SPAWN - 6 * MIN });
         await push.tick({ ...args, nowMs: SPAWN - 5 * MIN });
         await push.tick({ ...args, nowMs: SPAWN - 5 * MIN + 1000 });
-        assert.deepEqual(sent.map(s => [s.endpoint, s.title]), [['https://push.example/th', '⏳ Valefar อีก 5 นาที']]);
+        assert.deepEqual(sent.map(s => [s.endpoint, s.title]), [['https://push.example/th', '⏳ เทมเพสต์ อีก 5 นาที']]);
 
         sent.length = 0;
         const result = await push.sendAdminAlert(boss({ pre_spawned: true, pre_spawn_expires_at: 'x' }), { nowMs: SPAWN - 3 * MIN });
         assert.equal(result.sent, 1);
-        assert.equal(sent[0].title, '⚡ กำลังจะเกิด Valefar');
+        assert.equal(sent[0].title, '⚡ กำลังจะเกิด เทมเพสต์');
     } finally {
         process.env.VAPID_PUBLIC_KEY = original.pub || '';
         process.env.VAPID_PRIVATE_KEY = original.priv || '';
@@ -426,7 +426,7 @@ test('owner format: text + name + spawn time, no location, earliest spawn first'
     assert.deepEqual([push.buildAlertMessage(spawned, 'th').title, push.buildAlertMessage(spawned, 'th').body], ['🔥 Late เกิดแล้ว', '21:30']);
 
     const admin = push.buildAdminMessage(boss({ name: 'Valefar', location: 'Morgue' }), 'th');
-    assert.deepEqual([admin.title, admin.body], ['⚡ กำลังจะเกิด Valefar', '21:30']);
+    assert.deepEqual([admin.title, admin.body], ['⚡ กำลังจะเกิด เทมเพสต์', '21:30']);
     assert.equal(push.buildAdminMessage(boss({ next_spawn: null }), 'th').body, 'เตรียมตัวได้เลย');
 });
 

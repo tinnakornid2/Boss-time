@@ -9,6 +9,7 @@
 // - Preferences are per device. They are stored server-side only because the server must
 //   send while the app is closed; they are never part of the shared settings.
 const crypto = require('crypto');
+const BossNames = require('../public/js/boss-names.js');
 const firebase = require('./firebase');
 
 const LEAD_CHOICES = [1, 5, 10, 15, 30, 60];
@@ -161,8 +162,9 @@ function inQuietHours(prefs, ms) {
 
 // Invasion bosses carry the same label as the dashboard badge (shared setting, e.g. "K1"),
 // placed in front of the name. Normal bosses and events show the name alone.
-function displayName(item) {
-    return item.label ? `${item.label} ${item.name}` : item.name;
+function displayName(item, lang = 'en') {
+    const name = item.kind === 'event' ? item.name : BossNames.display(item, lang);
+    return item.label ? `${item.label} ${name}` : name;
 }
 
 function invasionLabelOf(boss, invasionLabel) {
@@ -218,7 +220,7 @@ function collectItems({ bosses = [], events = [], hideInvasion = false, invasion
         const spawnMs = openedMs ? new Date(boss.next_spawn).getTime() : effectiveBossSpawnMs(boss, nowMs, calculateBossAutoAdvance);
         if (spawnMs === null) continue;
         const label = server ? serverLabel(server, boss) : invasionLabelOf(boss, invasionLabel);
-        items.push({ key: `boss_${boss.id}`, kind: 'boss', id: boss.id, invasion: Boolean(boss.is_invasion), ...(server ? { server: server.id } : {}), label, name: String(boss.name || ''), location: String(boss.location || ''), spawnMs, ...(openedMs ? { spawnAlertMs: openedMs } : {}) });
+        items.push({ key: `boss_${boss.id}`, kind: 'boss', id: boss.id, invasion: Boolean(boss.is_invasion), ...(server ? { server: server.id } : {}), label, name: String(boss.name || ''), ...(boss.name_th ? { name_th: boss.name_th } : {}), location: String(boss.location || ''), spawnMs, ...(openedMs ? { spawnAlertMs: openedMs } : {}) });
     }
     for (const event of events) {
         if (!event || !event.next_spawn || event.pinned_alive || event.post_maintenance) continue;
@@ -287,7 +289,7 @@ function shortTag(text) {
 }
 
 // Owner's choice of icons and wording (one icon per kind of alert, no boss colours, no
-// location). Boss names are never translated.
+// location). Boss names follow the device language (boss-names.js).
 //   boss soon     ⏳ Valefar in 5 min           / Spawns at 10:43
 //   boss spawned  🔥 Valefar has spawned        / 10:43
 //   event soon    📅 Castle Siege in 5 min      / Starts at 20:00
@@ -301,7 +303,7 @@ function buildAlertMessage(alert, lang = 'en') {
     const th = lang === 'th';
     const { kind, type, minutes, items } = alert;
     const many = items.length > 1;
-    const names = items.map(displayName).join(', ');
+    const names = items.map(item => displayName(item, lang)).join(', ');
     const clock = thaiClock(items[0].spawnMs);
     const pre = type === 'pre';
     let icon;
@@ -324,7 +326,7 @@ function buildAlertMessage(alert, lang = 'en') {
 }
 
 function buildAdminMessage(boss, lang = 'en', invasionLabel = '', server = null) {
-    const name = displayName({ name: String(boss.name || ''), label: server ? serverLabel(server, boss) : invasionLabelOf(boss, invasionLabel) });
+    const name = displayName({ name: String(boss.name || ''), name_th: boss.name_th, label: server ? serverLabel(server, boss) : invasionLabelOf(boss, invasionLabel) }, lang);
     const th = lang === 'th';
     const spawnMs = new Date(boss.next_spawn || NaN).getTime();
     return {

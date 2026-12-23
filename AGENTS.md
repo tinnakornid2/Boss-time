@@ -131,14 +131,16 @@ Before production deployment:
 - Invasion bosses follow the shared dashboard visibility (`hideInvasionBosses`): while hidden, no invasion alert of any kind is sent. Each device also has its own `invasion` switch, and the 🔔 panel lists invasion bosses separately.
 - Admin announcements (`POST /announcement` and `/announcement/resend`) are pushed immediately after they are saved; clearing an announcement sends nothing. Each device can turn announcements off.
 - Message format (owner's choice, `buildAlertMessage`): one icon per kind of alert, no location, no boss colours. Boss soon `⏳ Valefar in 5 min` / `Spawns at 10:43`; boss spawned `🔥 Valefar has spawned` / `10:43`; event soon `📅 <name> in 5 min` / `Starts at 20:00`; event started `🎉 <name> has started`; admin double-click `⚡ About to spawn: <name>`; announcement `📢 <text>` / `Announcement`; urgent `⚠️ <text>` / `Urgent`. Several at once put all names in the title (earliest spawn first) and the times in the body joined by ` · `. Invasion bosses use the same icons with the shared dashboard label in front of the name (`K1 Valefar`, `invasionLabel`).
-- Short message style; language follows the dashboard EN/TH switch (default English); boss names are never translated.
+- Short message style; language and boss names follow the dashboard EN/TH switch (default English).
 - Required Vercel env (Sensitive): `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `PUSH_TICK_SECRET`. Without them the feature reports disabled and sends nothing.
 
 - Game servers (owner 2026-12-15): an Admin device alerts only for the server page open on it. `routes/push.js` (`followOpenPage`) sets its `servers` to the viewed server whenever the app sends its prefs (every page open; a server switch reloads the page), so it costs no extra write. A Member or guest device alerts only for its login server (`lockPrefs`).
 ## Temporary Guest Access & Dual Language
 
 - Temporary Guest: Admin can issue time-limited guest access with auto-expiration (`expiresAt`), isolated to Member permissions only with a distinct purple `🎟️ GUEST` badge.
-- Dual-Language System: English is default (`en`), toggleable to Thai (`th`) via header button. Boss names must NEVER be translated.
+- Dual-Language System: English is default (`en`), toggleable to Thai (`th`) via header button.
+- Boss names follow the language (owner 2026-12-24, replaces the old "never translate" rule). `boss.name` stays English and is the only name used for identity, matching, logs and the PURPLE hook. `public/js/boss-names.js` picks the shown text: Admin's `name_th`, then the built-in l2mdb list, then `name`. Never save a Thai name into `boss.name` from the display layer. Event names are never translated.
+- `name_th` is written only when Admin saves a different Thai name, and covers every boss with the same name (a server Admin only reaches its own server). `desktop-app/overlay/boss-names.js` must stay an identical copy.
 - Unified Tooltips: Style #1 amber balloon with arrow (`#custom-unified-tooltip`) unifies all interactive tooltips.
 
 ## Custom Boss & Event Font Color System
@@ -160,7 +162,7 @@ Before production deployment:
 ## Boss Report & Midnight Log (Admin only)
 
 - `public/js/boss-report.js` holds the report logic for both the browser panel and the server (`require`d by `server/server.js`). The 📋 Report button is shown to Admin only; Member/Guest never get it.
-- Report and log are read-only for tracker data: they read the in-memory cache and never write Firebase. Location is hidden by default; boss names are never translated; English is the default panel language.
+- Report and log are read-only for tracker data: they read the in-memory cache and never write Firebase. Location is hidden by default; boss names follow the panel's own language, except in the midnight log, which always keeps the English name (import matches on it); the panel opens in the dashboard language until EN/TH is picked in the panel itself.
 - `POST /api/report/sheets` (requireAdmin) builds the report on the server and has Apps Script (`write_report`) rewrite only the **Boss Report** tab (normal and invasion tables side by side). If Sheets is not connected or the script is outdated, the panel falls back to copy + Ctrl+V.
 - Midnight log: `pushTick` in `google_apps_script/Code.gs` calls `invasionLogTick`, which at 00:00–00:59 Thai time after Mon/Wed/Fri fetches `GET /api/report/snapshot` (same `x-push-tick-secret` as the push tick) and appends every boss's kill/spawn time per server with the date to the **Invasion Log** tab, once per night, deleting rows older than 30 days. The main server is saved as `Main` (never its name, so a server move changes nothing); invasion bosses are saved under the badge label (`invasionLabel`) active that night, even while hidden on the dashboard. Hidden columns keep kind, boss ID and full ISO times.
 - Admin reads the log through `GET /api/report/log` (requireAdmin) → Apps Script `get_log`, and picks a night from a calendar per server. No timer in the browser.

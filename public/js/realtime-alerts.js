@@ -1223,6 +1223,15 @@ function ensureDownloadAppButton() {
     };
     }
 
+    // Boss names follow the EN/TH switch (boss-names.js); boss.name itself stays English.
+    function shownBossName(boss) {
+        return typeof BossTrackerNames === 'undefined' ? (boss?.name || '') : BossTrackerNames.shown(boss);
+    }
+
+    function hasBossName(text, boss) {
+        return text.includes(boss.name) || text.includes(shownBossName(boss));
+    }
+
     function getItemAlertDisplay(item, kind) {
         if (!item) return { plainName: '', color: '', isInvasion: false, invColor: '', prefixTag: '', locationText: '' };
         const isInvasion = kind === 'boss' && Boolean(item.is_invasion);
@@ -1241,9 +1250,11 @@ function ensureDownloadAppButton() {
         }
 
         const locationText = item.location ? ` (${item.location})` : '';
-        const plainName = `${prefixTag}${item.name}${locationText}`;
+        const shownName = kind === 'boss' ? shownBossName(item) : item.name;
+        const plainName = `${prefixTag}${shownName}${locationText}`;
         return {
             plainName,
+            shownName,
             color,
             isInvasion,
             invColor,
@@ -1367,7 +1378,7 @@ function ensureDownloadAppButton() {
         return Array.from(document.querySelectorAll('tr')).filter(row => {
             if (isRowEvent(row) || row.hasAttribute('data-boss-id')) return false;
             const text = row.textContent || '';
-            if (!text.includes(boss.name)) return false;
+            if (!hasBossName(text, boss)) return false;
             const invLabel = state.settings?.invasionLabel || '';
             const localInvLabel = localStorage.getItem('dashboard.invasionLabel') || '';
             const hasInvBadge = Boolean(
@@ -1476,7 +1487,7 @@ function ensureDownloadAppButton() {
         const invLabel = (state.settings?.invasionLabel || '').trim();
         const localInvLabel = (localStorage.getItem('dashboard.invasionLabel') || '').trim();
         for (const td of tds) {
-            if (td.textContent && td.textContent.includes(boss.name)) {
+            if (td.textContent && hasBossName(td.textContent, boss)) {
                 if (color) {
                     td.style.setProperty('color', color, 'important');
                     td.setAttribute('data-boss-custom-color', color);
@@ -1669,7 +1680,7 @@ function ensureDownloadAppButton() {
                         color: alertInfo.color,
                         isInvasion: alertInfo.isInvasion,
                         invColor: alertInfo.invColor,
-                        rawName: event.bossName,
+                        rawName: alertInfo.shownName,
                         prefixTag: alertInfo.prefixTag,
                         location: alertInfo.locationText
                     }
@@ -1701,7 +1712,7 @@ function ensureDownloadAppButton() {
                     {
                         color: alertInfo.color,
                         isInvasion: false,
-                        rawName: event.bossName,
+                        rawName: alertInfo.shownName,
                         prefixTag: '',
                         location: alertInfo.locationText
                     }
@@ -2453,6 +2464,43 @@ function ensureDownloadAppButton() {
     ];
     window.BossTrackerColorPresets = PRESET_BOSS_COLORS; // shared with rift-panel.js
 
+    // Thai name field under the boss name (Add and Edit). Empty = the built-in name shown as the hint.
+    // The React form reads it by id when it saves (scripts/patch-dashboard-boss-names.js).
+    function attachBossThaiNameToDialog() {
+        const nameInput = document.querySelector('[role="dialog"] #shared-edit-name, [role="dialog"] #b-name');
+        if (!nameInput || !nameInput.parentElement || !window.BossTrackerNames) return;
+        const holder = nameInput.parentElement;
+        if (holder.querySelector('#custom-boss-thai-name')) return;
+        const isEdit = nameInput.id === 'shared-edit-name';
+        const boss = isEdit ? state.bosses.get(Number(nameInput.closest('form')?.getAttribute('data-boss-id'))) : null;
+        if (isEdit && !boss) return;
+
+        const isTh = getLanguage() === 'th';
+        const label = document.createElement('label');
+        label.htmlFor = 'custom-boss-thai-name';
+        label.textContent = isTh ? 'ชื่อไทย (ไม่บังคับ)' : 'Thai name (optional)';
+        label.style.cssText = 'font-size:12px;font-weight:500;margin-top:6px;';
+        const input = document.createElement('input');
+        input.id = 'custom-boss-thai-name';
+        input.type = 'text';
+        input.maxLength = 100;
+        input.autocomplete = 'off';
+        input.className = nameInput.className;
+        input.value = boss?.name_th || '';
+        const note = document.createElement('p');
+        note.style.cssText = 'font-size:10px;line-height:1.4;opacity:.65;margin:0;';
+        const hint = () => {
+            const auto = window.BossTrackerNames.suggest(nameInput.value);
+            input.placeholder = auto || nameInput.value;
+            note.textContent = auto
+                ? (isTh ? `เว้นว่างไว้จะใช้ "${auto}" บอสชื่อเดียวกันจะเปลี่ยนด้วยกัน` : `Leave empty to use "${auto}". Bosses with the same name change together.`)
+                : (isTh ? 'ไม่มีในรายชื่อ เว้นว่างไว้จะแสดงชื่ออังกฤษ บอสชื่อเดียวกันจะเปลี่ยนด้วยกัน' : 'Not in the list: leave empty to show the English name. Bosses with the same name change together.');
+        };
+        nameInput.addEventListener('input', hint);
+        hint();
+        holder.append(label, input, note);
+    }
+
     function attachBossColorPickerToDialog() {
         const dialog = document.querySelector('[role="dialog"]');
         if (!dialog) return;
@@ -3148,6 +3196,7 @@ function ensureDownloadAppButton() {
         if (window.attachAdminSettingsToReactDialog && document.querySelector('[role="dialog"]')) {
             window.attachAdminSettingsToReactDialog();
         }
+        attachBossThaiNameToDialog();
         attachBossColorPickerToDialog();
         attachEventColorPickerToDialog();
         attachEventColorPickerToSettingsEvents();
@@ -3235,7 +3284,7 @@ function ensureDownloadAppButton() {
                         color: alertInfo.color,
                         isInvasion: alertInfo.isInvasion,
                         invColor: alertInfo.invColor,
-                        rawName: item.name,
+                        rawName: alertInfo.shownName,
                         prefixTag: alertInfo.prefixTag,
                         location: alertInfo.locationText,
                         minLeft: minLeft
@@ -3261,7 +3310,7 @@ function ensureDownloadAppButton() {
                         color: alertInfo.color,
                         isInvasion: alertInfo.isInvasion,
                         invColor: alertInfo.invColor,
-                        rawName: item.name,
+                        rawName: alertInfo.shownName,
                         prefixTag: alertInfo.prefixTag,
                         location: alertInfo.locationText
                     }

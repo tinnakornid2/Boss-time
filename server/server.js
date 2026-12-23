@@ -13,6 +13,7 @@ try {
 const db = require('./db');
 const push = require('./push');
 const bossReport = require('../public/js/boss-report.js'); // same report logic as the browser panel
+const BossNames = require('../public/js/boss-names.js'); // Thai boss names, shared with the browser
 const RiftSchedule = require('../public/js/rift-schedule.js'); // rift dungeon timeline, shared with the browser
 const Servers = require('./servers'); // game servers: every page and write is scoped to one
 
@@ -1747,6 +1748,7 @@ function renderHtml(pageData, title = '#Kain7') {
         <script src="/js/alert-audio-queue.js?v=${APP_VERSION}"></script>
         <script src="/js/poll-saver.js?v=${APP_VERSION}"></script>
         <script src="/js/rift-schedule.js?v=${APP_VERSION}"></script>
+        <script src="/js/boss-names.js?v=${APP_VERSION}"></script>
         <script src="/js/realtime-alerts.js?v=${APP_VERSION}" data-role="${userRole === 'admin' ? 'admin' : userRole === 'member' ? 'member' : 'guest'}"></script>
         <script src="/js/push-notifications.js?v=${APP_VERSION}" defer></script>
         <script src="/js/boss-report.js?v=${APP_VERSION}" defer></script>
@@ -2735,7 +2737,7 @@ app.post('/api/report/sheets', requireAdmin, async (req, res) => {
         bosses: serverBosses(server),
         hideInvasionBosses: server.hideInvasionBosses,
         invasionLabel: server.invasionLabel
-    }, now, { showUnset: body.showUnset === true, showLocation: body.showLocation === true });
+    }, now, { showUnset: body.showUnset === true, showLocation: body.showLocation === true, lang });
     const result = await require('./google-sheets').writeReport(bossReport.reportSheetData(report, view, now, tz, lang), settings);
     res.status(result.success ? 200 : 502).json(result);
 });
@@ -2869,6 +2871,31 @@ function riftReply(req, res, boss) {
 
 const chanceOf = (body) => (body.chance_of_appearing !== undefined ? body.chance_of_appearing : body.chanceOfAppearing);
 
+// Thai boss names (owner 2026-12-24). boss.name stays the English name; name_th is only set when
+// Admin types a Thai name, otherwise the built-in list is used. One edit covers every boss with
+// the same name (other server, invasion copy) in one write; a server Admin reaches only its server.
+const sameBossName = (a, b) => BossNames.key(a.name) === BossNames.key(b.name);
+const mayShareName = (req, boss, other) => isMainAdmin(req) || String(boss.server_id || 'main') === String(other.server_id || 'main');
+
+function thaiNameUpdate(body, boss) {
+    if (body.name_th === undefined) return {};
+    const name_th = BossNames.cleanThai(body.name_th);
+    return name_th === (boss.name_th || null) ? {} : { name_th };
+}
+
+async function shareThaiName(req, boss) {
+    const name_th = boss.name_th || null;
+    const needs = other => other.id !== boss.id && sameBossName(other, boss) && (other.name_th || null) !== name_th && mayShareName(req, boss, other);
+    if (!db.getBosses().some(needs)) return;
+    await db.batchUpdateBosses(other => (needs(other) ? { name_th } : null));
+}
+
+// A new boss without its own Thai name takes the one Admin already gave to the same boss.
+function newBossThaiName(req, body, name, serverId) {
+    const twin = db.getBosses().find(b => b.name_th && sameBossName(b, { name }) && mayShareName(req, { server_id: serverId }, b));
+    return BossNames.cleanThai(body.name_th) || (twin ? twin.name_th : null);
+}
+
 async function createRiftBoss(req, res) {
     const body = req.body || {};
     const parsed = riftBody(body.rift, null);
@@ -2881,8 +2908,10 @@ async function createRiftBoss(req, res) {
         color: body.color ? String(body.color).trim() : null,
         kind: 'rift',
         rift: parsed.rift,
+        name_th: newBossThaiName(req, body, body.name, currentServer(req).id),
         server_id: currentServer(req).id
     });
+    await shareThaiName(req, boss);
     return riftReply(req, res, boss);
 }
 
@@ -2933,6 +2962,7 @@ async function updateRiftBoss(req, res, boss, body) {
             }
             updates.name = body.name.trim();
         }
+        Object.assign(updates, thaiNameUpdate(body, boss));
         if (body.location !== undefined) updates.location = String(body.location || '').trim();
         if (chanceOf(body) !== undefined) updates.chance_of_appearing = String(chanceOf(body));
         if (body.color !== undefined) updates.color = body.color ? String(body.color).trim() : null;
@@ -2940,6 +2970,7 @@ async function updateRiftBoss(req, res, boss, body) {
     // Rifts never hold a stored spawn time (each stays on the server it was created on).
     Object.assign(updates, { kind: 'rift', is_invasion: false, pinned_alive: false });
     const updated = await db.updateBoss(boss.id, updates);
+    if (updates.name_th !== undefined) await shareThaiName(req, updated);
     return riftReply(req, res, updated);
 }
 
@@ -2971,8 +3002,9 @@ app.post('/bosses', requireAdmin, async (req, res) => {
     const chanceVal = chance_of_appearing !== undefined ? chance_of_appearing : (chanceOfAppearing || '100.00');
 
     const server = currentServer(req);
-    await db.createBoss({
+    const created = await db.createBoss({
         name,
+        name_th: newBossThaiName(req, req.body, name, server.id),
         location: location || '',
         interval: intervalMinutes,
         chance_of_appearing: String(chanceVal),
@@ -2982,6 +3014,7 @@ app.post('/bosses', requireAdmin, async (req, res) => {
         next_spawn: spawnTime,
         server_id: server.id
     });
+    await shareThaiName(req, created);
 
     return respondInertiaOrRedirect(req, res, '/');
 });
@@ -3066,6 +3099,7 @@ app.put('/bosses/:id', requireAdmin, async (req, res) => {
         clearPreSpawnAlert(updates);
     } else if (body.name !== undefined) {
         updates.name = body.name;
+        Object.assign(updates, thaiNameUpdate(body, boss));
         if (body.location !== undefined) updates.location = body.location;
         if (body.interval !== undefined) {
             if (typeof body.interval === 'string' && body.interval.includes(':')) {
@@ -3091,7 +3125,8 @@ app.put('/bosses/:id', requireAdmin, async (req, res) => {
         updates.color = body.color ? String(body.color).trim() : null;
     }
 
-    await db.updateBoss(id, updates);
+    const updated = await db.updateBoss(id, updates);
+    if (updates.name_th !== undefined) await shareThaiName(req, updated);
     return respondInertiaOrRedirect(req, res, '/');
 });
 

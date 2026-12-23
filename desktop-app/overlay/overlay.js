@@ -1352,7 +1352,7 @@ function renderBossList() {
                              data-boss-id="${item.id}" 
                              data-boss-name="${item.name}" 
                              style="color: ${fontColor}; ${glow}">
-                            ${tag}${item.name}${maintBadge}${alertBadge}
+                            ${tag}${isEventItem || typeof BossTrackerNames === 'undefined' ? item.name : BossTrackerNames.display(item, state.lang)}${maintBadge}${alertBadge}
                         </div>
                         ${loc}
                     </div>

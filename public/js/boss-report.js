@@ -1,7 +1,8 @@
 // Boss time report: the 📋 header button opens a read-only list of every boss with its
 // name, last kill time and next spawn time, split into normal and invasion bosses, and
 // copies it as plain text for sharing. It reads /poll once when opened (and on Refresh);
-// it never writes anything and never polls on a timer. Boss names are never translated.
+// it never writes anything and never polls on a timer. Boss names follow the report language (boss-names.js);
+// the midnight log always keeps the English name, because an import matches on it.
 (function (root) {
     'use strict';
 
@@ -147,12 +148,14 @@
         return { ...boss, last_kill_time: new Date(latestSpawnMs).toISOString(), next_spawn: new Date(latestSpawnMs + intervalMs).toISOString() };
     }
 
-    function toRow(rawBoss, nowMs) {
+    const Names = typeof module !== 'undefined' && module.exports ? require('./boss-names.js') : window.BossTrackerNames;
+
+    function toRow(rawBoss, nowMs, lang) {
         const boss = withAutoAdvance(rawBoss, nowMs);
         const status = bossStatus(boss, nowMs);
         return {
             id: boss.id,
-            name: String(boss.name || ''),
+            name: Names.display(boss, lang),
             location: String(boss.location || ''),
             status,
             killMs: status === 'unset' ? null : toMs(boss.last_kill_time),
@@ -175,7 +178,7 @@
         const showLocation = Boolean(options && options.showLocation);
         const bosses = Array.isArray(data && data.bosses) ? data.bosses.filter(Boolean) : [];
         const invasionHidden = Boolean(data && data.hideInvasionBosses);
-        const rowsOf = list => list.map(boss => toRow(boss, nowMs))
+        const rowsOf = list => list.map(boss => toRow(boss, nowMs, options && options.lang))
             .map(row => (showLocation ? row : { ...row, location: '' }))
             .filter(row => showUnset || row.status !== 'unset').sort(sortRows);
         return {
@@ -289,7 +292,7 @@
             const spawn = row.status === 'unset' ? '-' : sheetTime(row.spawnMs, tz);
             out.push([
                 td(String(i + 1), zebra + 'color:#667085;font-size:10pt;text-align:center;'),
-                td(escapeHtml(row.name), zebra + 'font-weight:bold;color:#101828;'), // boss names are never translated
+                td(escapeHtml(row.name), zebra + 'font-weight:bold;color:#101828;'),
                 withLocation ? td(escapeHtml(row.location), zebra + 'color:#344054;') : '',
                 td(sheetTime(row.killMs, tz), zebra + 'text-align:center;color:#344054;'),
                 td(spawn, zebra + 'text-align:center;font-weight:bold;color:#101828;'),
@@ -453,8 +456,8 @@
     let importState = null; // { busy, ok, text } for the last import in this window // Log filter: 'all' or one server (home name or invasion badge label)
     let showUnset = readPref('dashboard.reportShowUnset', 'false') === 'true';
     let showLocation = readPref('dashboard.reportShowLocation', 'false') === 'true'; // hidden by default
-    // The report has its own EN/TH switch (per device); English is the default.
-    let reportLang = readPref('dashboard.reportLang', 'en') === 'th' ? 'th' : 'en';
+    // Opens in the language set on the dashboard until EN/TH is picked in the panel itself (owner 2026-12-24).
+    let reportLang = readPref('dashboard.reportLang', lang()) === 'th' ? 'th' : 'en';
     let sheetsNotice = null; // null | working | written | ok | err | not_configured | script_outdated | failed
     let sheetUrl = null;
     let exporting = false;
@@ -599,7 +602,7 @@
     }
 
     function currentReport() {
-        return buildReport(data || {}, serverNow(), { showUnset, showLocation });
+        return buildReport(data || {}, serverNow(), { showUnset, showLocation, lang: reportLang });
     }
 
     function statusCell(row, tz) {
@@ -900,7 +903,7 @@
                     h('table', null,
                         h('thead', null, h('tr', null, h('th', null, s.name), h('th', null, s.died), h('th', null, s.spawn))),
                         h('tbody', null, group.rows.map(row => h('tr', null,
-                            h('td', { class: 'br-name' }, String(row.name || '')),
+                            h('td', { class: 'br-name' }, Names.display(((data && data.bosses) || []).find(b => b.name === row.name) || { name: row.name }, reportLang)),
                             h('td', null, String(row.died || '-')),
                             h('td', null, String(row.spawns || '-'))))))
                 ]) : h('p', { class: 'br-note' }, '-')
@@ -967,6 +970,7 @@
     }
 
     window.addEventListener('tracker:languagechange', () => {
+        reportLang = readPref('dashboard.reportLang', lang()) === 'th' ? 'th' : 'en';
         updateButtonLabel();
         if (modal) render();
     });

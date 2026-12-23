@@ -1,5 +1,5 @@
 // Phone alerts (Web Push): the 🔔 header button, per-device settings, and the bilingual
-// how-to guide. Text follows the dashboard EN/TH switch; boss names are never translated.
+// how-to guide. Text and boss names follow the dashboard EN/TH switch.
 // The desktop app has its own HUD alerts, so this stays off inside Electron.
 (function () {
     'use strict';
@@ -382,7 +382,7 @@
         if (catalog) return catalog;
         const data = await api('GET', '/poll');
         const byName = (a, b) => String(a.name).localeCompare(String(b.name));
-        const toItem = b => ({ key: `boss_${b.id}`, name: String(b.name || ''), location: String(b.location || '') });
+        const toItem = b => ({ key: `boss_${b.id}`, name: window.BossTrackerNames.shown(b), location: String(b.location || '') });
         const bosses = data.bosses || [];
         catalog = {
             // Invasion visibility is the shared dashboard setting; the server pauses invasion

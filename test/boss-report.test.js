@@ -98,7 +98,7 @@ test('Google Sheets export is a styled table split by boss type, names untransla
     assert.match(en, />Still alive</);
     const th = report.reportSheetHtml(r, 'normal', NOW, 7, 'th');
     assert.match(th, />บอสปกติ \(4\)</);
-    assert.match(th, />Valefar</, 'boss names are never translated');
+    assert.match(th, />Valefar</, 'the name is chosen by buildReport, not by the sheet layout');
     assert.doesNotMatch(th, /บอสอินเวชั่น/);
     const hidden = report.reportSheetHtml(report.buildReport({ ...data, hideInvasionBosses: true }, NOW, {}), 'invasion', NOW, 7, 'en');
     assert.match(hidden, /Invasion is hidden on the dashboard/);
@@ -129,9 +129,9 @@ test('location is hidden by default and shown only when switched on', () => {
     assert.match(client, /let showLocation = readPref\('dashboard\.reportShowLocation', 'false'\) === 'true';/);
 });
 
-test('report panel defaults to English with its own EN/TH switch', () => {
+test('report panel opens in the dashboard language and has its own EN/TH switch', () => {
     const client = fs.readFileSync(path.join(__dirname, '../public/js/boss-report.js'), 'utf8');
-    assert.match(client, /let reportLang = readPref\('dashboard\.reportLang', 'en'\) === 'th' \? 'th' : 'en';/);
+    assert.match(client, /let reportLang = readPref\('dashboard\.reportLang', lang\(\)\) === 'th' \? 'th' : 'en';/);
     assert.match(client, /window\.open\('https:\/\/sheets\.new'/);
     for (const key of Object.keys(report.STR.en)) assert.ok(key in report.STR.th, `Thai text for ${key}`);
 });

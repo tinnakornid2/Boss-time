@@ -16,7 +16,7 @@ test('HUD status shows last fresh snapshot and preserves boss rows during transi
     const html = fs.readFileSync('desktop-app/overlay/index.html', 'utf8');
     const script = fs.readFileSync('desktop-app/overlay/overlay.js', 'utf8');
     assert.match(html, /id="hudConnection"[^>]*role="status"/);
-    assert.match(html, /<script src="hud-connection\.js"><\/script>\s*<script src="overlay\.js"><\/script>/);
+    assert.match(html, /<script src="hud-connection\.js"><\/script>\s*<script src="boss-names\.js"><\/script>\s*<script src="overlay\.js"><\/script>/);
     assert.match(script, /if \(!state\.serverSnapshotStale\) state\.lastFreshSnapshotAt = Date\.now\(\)/);
     assert.match(script, /getStatus\(\s*state\.lastFreshSnapshotAt,\s*state\.serverSnapshotStale/);
     assert.match(script, /Temporary network\/server failure: keep the last snapshot and local countdown/);

@@ -12,7 +12,7 @@
 
     const STR = {
         en: {
-            title: 'Rift dungeons', add: 'Add rift boss', name: 'Boss name',
+            title: 'Rift dungeons', add: 'Add rift boss', name: 'Boss name', name_th: 'Thai name (optional)',
             location: 'Rift name', chance: 'Chance %', lobby: 'Lobby (min)', run: 'Play (min)', closing: 'Closing (min)', hook_delay: 'PURPLE late by (sec)', hook_delay_hint: 'How many seconds after the lobby opens the PURPLE notification comes. 0 = on time.',
             cooldown: 'Wait after close (min)', create: 'Add', save: 'Save', open_time: 'Lobby opens',
             close_time: 'Close (players removed)', time_hint: 'Enter the time the lobby opens, as shown in the game, or the time players are removed from the dungeon. If you enter both, the close time is used.',
@@ -40,7 +40,7 @@
             hook_title: 'Auto-mark from PURPLE notifications', hook_on: 'On', hook_off: 'Off', hook_server: 'Server of the PURPLE account', hook_server_hint: 'Only this server is marked. Other servers are never touched. Nothing to change on the phone.', hook_server_missing: 'Choose a server', hook_secret: 'Copy the secret', hook_secret_hint: 'For the Maluk Signal app on another device: paste it there. Do not share it.', hook_secret_copied: 'Copied. Paste it in Maluk Signal.', hook_secret_manual: 'Press and hold to copy:', hook_hint: 'Optional. When on, an Android emulator that sees the PURPLE notification «Maluk rift has appeared» marks the rift ✅ Opened by itself (lobby = 1 min before the notification). Off: those signals are ignored. You can always press ✅ / ❌ / 🕒 yourself.'
         },
         th: {
-            title: 'ดันเจี้ยนริฟท์', add: 'เพิ่มบอสริฟท์', name: 'ชื่อบอส',
+            title: 'ดันเจี้ยนริฟท์', add: 'เพิ่มบอสริฟท์', name: 'ชื่อบอส', name_th: 'ชื่อไทย (ไม่บังคับ)',
             location: 'ชื่อริฟท์', chance: 'โอกาส %', lobby: 'ล็อบบี้ (นาที)', run: 'เวลาเล่น (นาที)', closing: 'ปิดตัว (นาที)', hook_delay: 'PURPLE แจ้งช้า (วินาที)', hook_delay_hint: 'แจ้งเตือน PURPLE มาช้ากว่าล็อบบี้เปิดกี่วินาที 0 = ตรงเวลา',
             cooldown: 'รอหลังปิด (นาที)', create: 'เพิ่ม', save: 'บันทึก', open_time: 'เวลาเปิดล็อบบี้',
             close_time: 'เวลาปิด (ตัวละครออกจากดัน)', time_hint: 'ใส่เวลาที่ล็อบบี้เปิดตามในเกม หรือเวลาที่ตัวละครถูกส่งออกจากดัน ใส่อย่างเดียวพอ ถ้าใส่ทั้งสองจะใช้เวลาปิด',
@@ -323,12 +323,15 @@
 
     // One compact row per rift, like the event list: name, next lobby, one-run length, ✏️ and Unset.
     // ✅ / ❌ / 🕒 live on the dashboard boss row only (owner's choice).
+    const thaiHint = (name) => (root.BossTrackerNames && root.BossTrackerNames.suggest(name)) || name;
+    const shownName = (boss) => (root.BossTrackerNames ? root.BossTrackerNames.shown(boss) : boss.name);
+
     function bossCard(boss) {
         const rift = boss.rift || {};
         const unset = !boss.rift_phase;
         return h('div', { class: 'rp-card rp-row', 'data-rift-id': String(boss.id) },
             h('div', { class: 'rp-head' },
-                h('strong', { style: HEX.test(boss.color || '') ? `color:${boss.color}` : null }, boss.name,
+                h('strong', { style: HEX.test(boss.color || '') ? `color:${boss.color}` : null }, shownName(boss),
                     h('span', { class: 'rp-loc' }, `${boss.location ? ` · ${boss.location}` : ''}${boss.chance_of_appearing ? ` · ${boss.chance_of_appearing}%` : ''}`)),
                 h('span', { class: `rp-phase rp-phase-${boss.rift_phase || 'none'}` }, tr(`phase_${boss.rift_phase || null}`))),
             h('p', { class: 'rp-note' }, unset ? tr('unset_state') : nextLine(rift), ` · ${cycleText(rift)}`),
@@ -633,6 +636,7 @@
             const durations = readDurations(form);
             const body = {
                 name: form.elements.name.value,
+                name_th: form.elements.name_th.value,
                 location: form.elements.location.value,
                 chance_of_appearing: form.elements.chance.value || '100',
                 color: form.elements.color.value || null,
@@ -661,7 +665,8 @@
         } },
         h('h2', null, editing ? tr('edit_title') : tr('add_title')),
         h('div', { class: 'rp-grid' },
-            h('label', { class: 'rp-field' }, tr('name'), h('input', { name: 'name', required: true, maxlength: '100', value: editing ? boss.name || '' : '', placeholder: 'Maluk' })),
+            h('label', { class: 'rp-field' }, tr('name'), h('input', { name: 'name', required: true, maxlength: '100', value: editing ? boss.name || '' : '', placeholder: 'Maluk', oninput: (e) => { form.elements.name_th.placeholder = thaiHint(e.target.value); } })),
+            h('label', { class: 'rp-field' }, tr('name_th'), h('input', { name: 'name_th', maxlength: '100', autocomplete: 'off', value: editing ? boss.name_th || '' : '', placeholder: thaiHint(editing ? boss.name : 'Maluk') })),
             h('label', { class: 'rp-field' }, tr('location'), h('input', { name: 'location', maxlength: '100', value: editing ? boss.location || '' : '', placeholder: "Maluk's Castle" })),
             h('label', { class: 'rp-field rp-narrow' }, tr('chance'), h('input', { name: 'chance', type: 'number', min: '0', max: '100', value: editing ? boss.chance_of_appearing || '' : '50' }))),
         h('div', { class: 'rp-grid' },

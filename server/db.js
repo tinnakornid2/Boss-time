@@ -573,6 +573,7 @@ module.exports = {
             pre_spawned: false,
             pre_spawn_expires_at: null,
             alerted_by: null,
+            ...(bossData.name_th ? { name_th: bossData.name_th } : {}), // Thai name typed by Admin (boss-names.js)
             ...(bossData.kind === 'rift' ? { kind: 'rift', rift: bossData.rift, is_invasion: false, last_kill_time: null, next_spawn: null } : {}),
             // Game server (server/servers.js); omitted for the main server so old data is unchanged.
             ...(bossData.server_id && bossData.server_id !== 'main' ? { server_id: String(bossData.server_id) } : {}),
