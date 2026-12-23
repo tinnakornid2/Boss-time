@@ -658,10 +658,10 @@ function initFontSettings() {
         if (savedLang === 'en' || savedLang === 'th') {
             setHudLanguage(savedLang);
         } else {
-            setHudLanguage('th');
+            setHudLanguage('en');
         }
     } catch (_) {
-        setHudLanguage('th');
+        setHudLanguage('en');
     }
 
     // Opacity slider listener
