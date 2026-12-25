@@ -14,6 +14,7 @@ let hasCloudSnapshot = false;
 let lastCloudSyncAt = 0;
 let cloudRefreshPromise = null;
 let autoAdvancePromise = null;
+let unansweredCatchUps = 0;
 
 const BOSS_NOW_WINDOW_MS = 5 * 60 * 1000;
 
@@ -73,6 +74,15 @@ function calculateBossAutoAdvance(boss, nowMs = Date.now()) {
     };
 }
 
+// A double-click alert ends by its own time. Readers work that out and nothing is written: an
+// instance that had slept used to clear the alert by writing its old copy of the boss back.
+function withoutExpiredAlert(boss, nowMs = Date.now()) {
+    if (!boss?.pre_spawned || !boss.pre_spawn_expires_at) return boss;
+    const expiry = new Date(boss.pre_spawn_expires_at).getTime();
+    if (!Number.isFinite(expiry) || expiry > nowMs) return boss;
+    return { ...boss, pre_spawned: false, pre_spawn_expires_at: null, alerted_by: null };
+}
+
 function hasOverdueBoss(bosses, nowMs) {
     return (bosses || []).some(boss => calculateBossAutoAdvance(boss, nowMs) !== null);
 }
@@ -101,7 +111,7 @@ async function autoAdvanceOverdueBosses(nowMs = Date.now()) {
 
         if (!result.committed || !result.value) return false;
         const store = load();
-        store.bosses = toArray(result.value);
+        store.bosses = bossList(result.value);
         save();
         return true;
     })();
@@ -120,6 +130,18 @@ function toArray(val) {
     return Object.values(val).filter(Boolean);
 }
 
+// A field saved for a boss that another instance deleted at the same moment leaves a row with no
+// ID or name behind. It is no boss: it is never shown, and the next add or delete removes it.
+function bossList(val) {
+    return toArray(val).filter(boss => boss.id !== undefined);
+}
+
+// The highest ID ever used. `last` is kept in tracker/meta, so a new boss or event never takes the
+// ID of a deleted one: reset delays, alerts and the logs are kept by ID.
+function highestId(items, last) {
+    return items.reduce((max, item) => Math.max(max, Number(item.id) || 0), Number(last) || 0);
+}
+
 // Where the cached snapshot came from: 'firebase', or 'google-sheets' while Firebase is down.
 let snapshotSource = null;
 let cloudVersion = 0; // goes up with every snapshot applied
@@ -130,7 +152,7 @@ function applyRemoteStore(remoteData, source = 'firebase') {
     // deleted. A snapshot without settings is not a full one, so nothing is emptied from it.
     const full = Boolean(remoteData.bosses || remoteData.settings);
     if (!full) return hasCloudSnapshot;
-    cache.bosses = toArray(remoteData.bosses);
+    cache.bosses = bossList(remoteData.bosses);
     cache.allEvents = toArray(remoteData.allEvents);
     cache.resetTimeConfigs = remoteData.resetTimeConfigs || {};
     if (remoteData.settings) cache.settings = remoteData.settings;
@@ -174,28 +196,35 @@ function remember(store) {
     };
 }
 
+// false = Firebase refused the write; null = it did not answer in time, so the change may still arrive.
+function cloudWriteError(ok) {
+    return notSaved(ok === null ? 'CLOUD_WRITE_UNKNOWN' : 'CLOUD_WRITE_FAILED');
+}
+
 // Waits for a firebase.sync* result. In local mode (no Firebase) there is nothing to confirm.
-// `background`: housekeeping that no user asked for keeps the local value and stays quiet, so an
-// outage neither breaks /poll nor repeats the write on every poll.
-async function confirmSaved(write, undo, { background = false } = {}) {
+async function confirmSaved(write, undo) {
     const ready = firebase.isReady();
     const ok = await write;
-    if (ok !== false || !ready || background) return;
+    if (!ready || (ok !== false && ok !== null)) return;
     undo();
-    throw notSaved('CLOUD_WRITE_FAILED');
+    throw cloudWriteError(ok);
 }
 
 // Adds, deletes or edits list items (see firebase.transactionTracker). edit(lists) changes the
-// given { bosses, allEvents } copies and returns false when there is nothing to do. It may run
-// more than once, always on fresh copies. liveEvent: a value, or a function called after edit.
+// given { bosses, allEvents } copies and returns false when there is nothing to do; a new item takes
+// ++lists.lastBossId or ++lists.lastEventId. It may run more than once, always on fresh copies.
+// liveEvent: a value, or a function called after edit.
 async function editLists(edit, liveEvent = null) {
     assertWritable();
     const store = load();
     const run = (root) => {
-        const lists = { bosses: toArray(root.bosses), allEvents: toArray(root.allEvents), recentLiveEvents: toArray(root.recentLiveEvents) };
+        const lists = { bosses: bossList(root.bosses), allEvents: toArray(root.allEvents), recentLiveEvents: toArray(root.recentLiveEvents) };
+        lists.lastBossId = highestId(lists.bosses, root.meta?.lastBossId);
+        lists.lastEventId = highestId(lists.allEvents, root.meta?.lastEventId);
         if (edit(lists) === false) return undefined;
         const event = typeof liveEvent === 'function' ? liveEvent() : liveEvent;
-        const changes = { bosses: lists.bosses, allEvents: lists.allEvents };
+        const meta = { ...(root.meta || {}), lastBossId: lists.lastBossId, lastEventId: lists.lastEventId };
+        const changes = { bosses: lists.bosses, allEvents: lists.allEvents, meta };
         return event ? { ...changes, ...addLiveEvent(lists, event) } : changes;
     };
     if (!firebase.isReady()) {
@@ -206,14 +235,34 @@ async function editLists(edit, liveEvent = null) {
         return true;
     }
     const { ok, root } = await firebase.transactionTracker(run);
-    if (!ok) throw notSaved('CLOUD_WRITE_FAILED');
+    if (!ok) throw cloudWriteError(ok);
     if (!root) return false;
-    store.bosses = toArray(root.bosses);
+    store.bosses = bossList(root.bosses);
     store.allEvents = toArray(root.allEvents);
     if (root.liveEvent) store.liveEvent = root.liveEvent;
     store.recentLiveEvents = toArray(root.recentLiveEvents);
     store.meta = { ...(store.meta || {}), ...(root.meta || {}) };
     save();
+    return true;
+}
+
+// Guest passes are one list under settings. It is changed on the current cloud list, never on this
+// instance's copy, or a pass made elsewhere is lost and a deleted one comes back. edit(passes)
+// returns the new list, or nothing when there is nothing to change.
+async function editGuestPasses(edit) {
+    assertWritable();
+    const store = load();
+    const run = (root) => {
+        const passes = edit(toArray(root.settings?.temporaryPasswords));
+        return passes ? { settings: { ...(root.settings || {}), temporaryPasswords: passes } } : undefined;
+    };
+    const { ok, root } = firebase.isReady() ? await firebase.transactionTracker(run) : { ok: true, root: run(store) };
+    if (!ok) throw cloudWriteError(ok);
+    if (!root) return false;
+    store.settings = root.settings || {};
+    store.meta = { ...(store.meta || {}), ...(root.meta || {}) };
+    save();
+    googleSheets.mirrorMutation('update_settings', { settings: store.settings, resetTimeConfigs: store.resetTimeConfigs }, store.meta?.dataRevision, store.settings);
     return true;
 }
 
@@ -309,65 +358,67 @@ function formatThaiIso(y, m, d, h, min) {
     return `${yStr}-${mStr}-${dStr}T${hStr}:${minStr}:00+07:00`;
 }
 
-// Calculate the next spawn ISO timestamp for an event based on its schedule
-function calculateNextEventSpawn(event, now = new Date()) {
-    if (!event || !event.occurs_on || event.occurs_on.length === 0 || !event.event_time) {
-        return null;
+const DAY_MS = 24 * 60 * 60 * 1000;
+// An event of the next day is listed this long before it starts, so its "soon" alert is on time.
+const EVENT_LEAD_MS = 60 * 60 * 1000;
+
+// Minutes an event stays after its start. 0 means auto-done is off.
+function autoDoneMinutes(value) {
+    const minutes = Number(value ?? 10);
+    return Number.isFinite(minutes) && minutes >= 0 ? minutes : 10;
+}
+
+// The event on the Thai day `offset` days from now; null when it is not on that day.
+function eventOccurrence(event, now, offset) {
+    const [hours, minutes] = String(event.event_time || '').split(':').map(Number);
+    const { year, month, date, dayName, dateStr } = getThaiDateInfo(new Date(now.getTime() + offset * DAY_MS));
+    if (!Number.isFinite(hours) || !Number.isFinite(minutes) || !(event.occurs_on || []).some(day => day.toLowerCase() === dayName)) return null;
+    const startMs = makeThaiDateTime(year, month, date, hours, minutes).getTime();
+    const stay = autoDoneMinutes(event.auto_done_minutes);
+    return {
+        date: dateStr,
+        startMs,
+        endMs: stay ? startMs + stay * 60 * 1000 : makeThaiDateTime(year, month, date, 24, 0).getTime(),
+        next_spawn: formatThaiIso(year, month, date, hours, minutes)
+    };
+}
+
+// What an event stands for now: the one still running (it may have begun before midnight), else
+// the next one that nobody marked done. "Still alive" keeps the one that started.
+function currentOccurrence(event, now = new Date()) {
+    if (event?.pinned_alive) {
+        const started = [0, -1].map(offset => eventOccurrence(event, now, offset)).find(o => o && o.startMs <= now.getTime());
+        if (started) return started;
     }
-
-    const [hours, minutes] = event.event_time.split(':').map(Number);
-    if (isNaN(hours) || isNaN(minutes)) return null;
-
-    const thai = getThaiDateInfo(now);
-    const targetDays = event.occurs_on.map(d => DAYS.indexOf(d.toLowerCase())).filter(d => d !== -1);
-    if (targetDays.length === 0) return null;
-
-    const autoDoneMs = (Number(event.auto_done_minutes) || 10) * 60 * 1000;
-
-    // Check if event is scheduled for today (offset = 0)
-    if (targetDays.includes(thai.day)) {
-        const todaySpawn = makeThaiDateTime(thai.year, thai.month, thai.date, hours, minutes);
-        const expiresAt = todaySpawn.getTime() + autoDoneMs;
-
-        // If pinned alive, today's event remains active
-        if (event.pinned_alive) {
-            return formatThaiIso(thai.year, thai.month, thai.date, hours, minutes);
-        }
-
-        // If not marked done today and hasn't expired yet, today is the spawn!
-        if (event.done_on !== thai.dateStr && now.getTime() <= expiresAt) {
-            return formatThaiIso(thai.year, thai.month, thai.date, hours, minutes);
-        }
+    for (let offset = -1; event && offset <= 14; offset++) {
+        const occurrence = eventOccurrence(event, now, offset);
+        if (occurrence && occurrence.date !== event.done_on && now.getTime() <= occurrence.endMs) return occurrence;
     }
-
-    // Otherwise find the next occurrence (offsets 1 through 14)
-    for (let offset = 1; offset <= 14; offset++) {
-        const futureThaiMs = now.getTime() + 7 * 3600000 + offset * 86400000;
-        const futureThaiDate = new Date(futureThaiMs);
-        const fYear = futureThaiDate.getUTCFullYear();
-        const fMonth = futureThaiDate.getUTCMonth();
-        const fDate = futureThaiDate.getUTCDate();
-        const fDay = futureThaiDate.getUTCDay();
-
-        if (targetDays.includes(fDay)) {
-            return formatThaiIso(fYear, fMonth, fDate, hours, minutes);
-        }
-    }
-
     return null;
+}
+
+function calculateNextEventSpawn(event, now = new Date()) {
+    return currentOccurrence(event, now)?.next_spawn || null;
+}
+
+// The occurrence the dashboard lists now: today's until it is over, one still running since
+// yesterday, or the next day's shortly before it starts. Null when the event is not listed.
+function listedOccurrence(event, now = new Date()) {
+    const occurrence = currentOccurrence(event, now);
+    const later = occurrence && occurrence.date > getThaiDateInfo(now).dateStr;
+    return later && occurrence.startMs - now.getTime() > EVENT_LEAD_MS ? null : occurrence;
 }
 
 // Adds the main server's events that this server does not have yet (same name, time and days = the
 // same event). The server's own events are never changed. Returns how many were added.
-function addMissingEventCopies(store, serverId) {
+function addMissingEventCopies(lists, serverId) {
     const key = e => JSON.stringify([String(e.name || '').trim().toLowerCase(), e.event_time || '', [...(e.occurs_on || [])].map(d => String(d).toLowerCase()).sort()]);
-    const all = store.allEvents || (store.allEvents = []);
+    const all = lists.allEvents;
     const have = new Set(all.filter(e => String(e.server_id || '') === serverId).map(key));
     const missing = all.filter(e => !e.server_id && !have.has(key(e)));
-    let nextId = all.reduce((max, e) => Math.max(max, e.id || 0), 0) + 1;
     const now = new Date();
     for (const src of missing) {
-        const copy = { ...src, id: nextId++, server_id: serverId, done_on: null, pinned_alive: false, pre_spawned: false, post_maintenance: false, created_at: now.toISOString(), updated_at: now.toISOString() };
+        const copy = { ...src, id: ++lists.lastEventId, server_id: serverId, done_on: null, pinned_alive: false, pre_spawned: false, post_maintenance: false, created_at: now.toISOString(), updated_at: now.toISOString() };
         copy.next_spawn = calculateNextEventSpawn(copy, now);
         all.push(copy);
     }
@@ -466,7 +517,7 @@ module.exports = {
     // Outbound boss list: rift bosses are projected to the current/next run (next_spawn and
     // pinned_alive from the server clock). Stored data is never changed; use getBoss() for writes.
     getBosses(nowMs = Date.now()) {
-        return RiftSchedule.projectBosses(load().bosses || [], nowMs);
+        return RiftSchedule.projectBosses((load().bosses || []).map(boss => withoutExpiredAlert(boss, nowMs)), nowMs);
     },
 
     isCloudDataReady() {
@@ -493,6 +544,16 @@ module.exports = {
     async catchUp() {
         if (snapshotSource !== 'firebase') return true;
         return firebase.roundTrip();
+    },
+
+    // For answers nobody checks (phone alerts, the midnight log): an instance that slept asks
+    // Firebase once before it trusts its cache. One that stayed awake asks nothing. False means no
+    // answer, ask again in a minute. The second time in a row Firebase is down: nothing changes
+    // there, so the cache has to do.
+    async catchUpAfterSleep() {
+        const current = !firebase.hasSlept() || await this.catchUp();
+        unansweredCatchUps = current ? 0 : unansweredCatchUps + 1;
+        return current || unansweredCatchUps > 1;
     },
 
     // True while this instance runs from the Google Sheets copy: everything is view-only.
@@ -540,19 +601,9 @@ module.exports = {
 
     autoAdvanceOverdueBosses,
 
-    async expireBossAlerts(nowMs = Date.now()) {
-        if (snapshotSource === 'google-sheets') return load().bosses;
-        return this.batchUpdateBosses(boss => {
-            if (!boss.pre_spawned || !boss.pre_spawn_expires_at) return null;
-            const expiry = new Date(boss.pre_spawn_expires_at).getTime();
-            if (!Number.isFinite(expiry) || expiry > nowMs) return null;
-            return { pre_spawned: false, pre_spawn_expires_at: null, alerted_by: null };
-        }, { background: true });
-    },
-
     getBoss(id) {
         const numId = Number(id);
-        return (load().bosses || []).find(b => b.id === numId);
+        return withoutExpiredAlert((load().bosses || []).find(b => b.id === numId));
     },
 
     async createBoss(bossData) {
@@ -580,14 +631,15 @@ module.exports = {
             created_at: new Date().toISOString(),
             updated_at: new Date().toISOString()
         };
-        await editLists(({ bosses }) => {
-            newBoss.id = bosses.reduce((max, b) => Math.max(max, b.id || 0), 0) + 1;
-            bosses.push({ ...newBoss });
+        await editLists((lists) => {
+            newBoss.id = ++lists.lastBossId;
+            lists.bosses.push({ ...newBoss });
         });
         googleSheets.mirrorMutation('update_boss', { boss: newBoss }, store.meta?.dataRevision, store.settings);
         return newBoss;
     },
 
+    // Only the given fields are written, so two changes to one boss at the same moment both stay.
     // options.eventType names the live event instead of the derived type (e.g. 'rift_opened'
     // from the PURPLE hook, which every screen answers with a sound and a five-minute flash).
     async updateBoss(id, updates, options = {}) {
@@ -598,13 +650,11 @@ module.exports = {
         assertWritable();
 
         const undo = remember(store);
-        const previous = { ...store.bosses[idx] };
+        const previous = withoutExpiredAlert(store.bosses[idx]);
+        const changes = { ...updates, updated_at: new Date().toISOString() };
+        const saved = { ...store.bosses[idx], ...changes };
 
-        store.bosses[idx] = {
-            ...store.bosses[idx],
-            ...updates,
-            updated_at: new Date().toISOString()
-        };
+        store.bosses[idx] = saved;
         const now = Date.now();
         const liveEvent = {
             id: `${now}-${numId}-${Math.random().toString(36).slice(2, 8)}`,
@@ -617,16 +667,16 @@ module.exports = {
                     ? 'boss_pre_spawn_cleared'
                     : 'boss_updated',
             bossId: numId,
-            bossName: store.bosses[idx].name,
-            boss: store.bosses[idx],
+            bossName: saved.name,
+            boss: saved,
             createdAt: now
         };
         store.liveEvent = liveEvent;
         store.recentLiveEvents = [...(store.recentLiveEvents || []), liveEvent].slice(-20);
         save();
-        await confirmSaved(firebase.syncBossAndLiveEvent(idx, store.bosses[idx], liveEvent, store.recentLiveEvents), undo);
-        googleSheets.mirrorMutation('update_boss', { boss: store.bosses[idx] }, store.meta?.dataRevision, store.settings);
-        return store.bosses[idx];
+        await confirmSaved(firebase.syncBossAndLiveEvent(idx, changes, liveEvent, store.recentLiveEvents), undo);
+        googleSheets.mirrorMutation('update_boss', { boss: saved }, store.meta?.dataRevision, store.settings);
+        return saved;
     },
 
     async deleteBoss(id) {
@@ -678,11 +728,10 @@ module.exports = {
         copies = [];
         eventsCopied = 0;
         if (lists.bosses.some(b => String(b.server_id || '') === id)) return false;
-        let nextId = lists.bosses.reduce((max, b) => Math.max(max, b.id || 0), 0) + 1;
         for (const src of lists.bosses.filter(b => !b.server_id)) {
             const copy = {
                 ...src,
-                id: nextId++,
+                id: ++lists.lastBossId,
                 last_kill_time: null,
                 next_spawn: null,
                 auto_advanced: false,
@@ -742,30 +791,26 @@ module.exports = {
         return added;
     },
 
+    // Like updateBoss, only the fields updaterFn returns are written.
     // `liveEvent`: Admin actions pass one so background tabs re-read their data (see addLiveEvent).
-    async batchUpdateBosses(updaterFn, { liveEvent = null, background = false } = {}) {
-        if (!background) assertWritable();
+    async batchUpdateBosses(updaterFn, { liveEvent = null } = {}) {
+        assertWritable();
         const store = load();
         const undo = remember(store);
-        let changed = false;
-        const firebaseChanges = {};
+        const changes = {};
+        const saved = {};
         for (let i = 0; i < store.bosses.length; i++) {
             const updates = updaterFn(store.bosses[i]);
-            if (updates) {
-                store.bosses[i] = {
-                    ...store.bosses[i],
-                    ...updates,
-                    updated_at: new Date().toISOString()
-                };
-                firebaseChanges[i] = store.bosses[i];
-                changed = true;
-            }
+            if (!updates) continue;
+            changes[i] = { ...updates, updated_at: new Date().toISOString() };
+            saved[i] = { ...store.bosses[i], ...changes[i] };
+            store.bosses[i] = saved[i];
         }
-        if (changed) {
+        if (Object.keys(changes).length) {
             const live = liveEvent ? addLiveEvent(store, liveEvent) : {};
             save();
-            await confirmSaved(firebase.syncBossUpdates(firebaseChanges, live), undo, { background });
-            googleSheets.mirrorMutation('batch_update_bosses', { bosses: firebaseChanges }, store.meta?.dataRevision, store.settings);
+            await confirmSaved(firebase.syncBossUpdates(changes, live), undo);
+            googleSheets.mirrorMutation('batch_update_bosses', { bosses: saved }, store.meta?.dataRevision, store.settings);
         }
         return store.bosses;
     },
@@ -780,40 +825,18 @@ module.exports = {
         }));
     },
 
-    getEvents() {
-        const store = load();
-        const all = store.allEvents || [];
-        const now = new Date();
-        const thai = getThaiDateInfo(now);
+    getEvents(now = new Date()) {
+        return (load().allEvents || []).flatMap(event => {
+            if (!event.occurs_on) return [{ ...event, next_spawn: null }];
+            const occurrence = listedOccurrence(event, now);
+            return occurrence ? [{ ...event, next_spawn: occurrence.next_spawn }] : [];
+        });
+    },
 
-        return all
-            .filter(e => {
-                if (!e.occurs_on) return true;
-                const occursToday = e.occurs_on.map(d => d.toLowerCase()).includes(thai.dayName);
-                if (!occursToday) return false;
-
-                // If pinned alive, always keep active
-                if (e.pinned_alive) return true;
-
-                // If marked done or skipped today, exclude from today's active table
-                if (e.done_on === thai.dateStr) return false;
-
-                // If auto_done_minutes has expired, exclude
-                const [hours, minutes] = (e.event_time || '21:00').split(':').map(Number);
-                if (!isNaN(hours) && !isNaN(minutes)) {
-                    const spawnDate = makeThaiDateTime(thai.year, thai.month, thai.date, hours, minutes);
-                    const autoDoneMs = (Number(e.auto_done_minutes) || 10) * 60 * 1000;
-                    if (now.getTime() > spawnDate.getTime() + autoDoneMs) {
-                        return false;
-                    }
-                }
-
-                return true;
-            })
-            .map(e => ({
-                ...e,
-                next_spawn: calculateNextEventSpawn(e, now)
-            }));
+    // The day "done" or "skip" counts for: the one the event is listed with. A click that comes after
+    // the event ended counts for today, never for the next one.
+    eventDate(event, now = new Date()) {
+        return listedOccurrence(event, now)?.date || getThaiDateInfo(now).dateStr;
     },
 
     getEvent(id) {
@@ -849,13 +872,13 @@ module.exports = {
             event_time: eventData.event_time || '21:00',
             occurs_on: eventData.occurs_on || ['saturday', 'sunday'],
             done_on: null,
-            auto_done_minutes: Number(eventData.auto_done_minutes) || 10,
+            auto_done_minutes: autoDoneMinutes(eventData.auto_done_minutes),
             ...(eventData.server_id && eventData.server_id !== 'main' ? { server_id: String(eventData.server_id) } : {})
         };
         newEvent.next_spawn = calculateNextEventSpawn(newEvent, new Date());
-        await editLists(({ allEvents }) => {
-            newEvent.id = allEvents.reduce((max, e) => Math.max(max, e.id || 0), 0) + 1;
-            allEvents.push({ ...newEvent });
+        await editLists((lists) => {
+            newEvent.id = ++lists.lastEventId;
+            lists.allEvents.push({ ...newEvent });
         });
         googleSheets.mirrorMutation('update_events', { events: store.allEvents }, store.meta?.dataRevision, store.settings);
         return newEvent;
@@ -986,7 +1009,6 @@ module.exports = {
     },
 
     async createTemporaryPassword({ label, password, durationHours = 24, expiresAt = null, serverId = null }) {
-        const store = load();
         const crypto = require('crypto');
 
         const now = Date.now();
@@ -1016,17 +1038,19 @@ module.exports = {
             ...(serverId && serverId !== 'main' ? { server_id: String(serverId) } : {})
         };
 
-        await this.updateSettings({ temporaryPasswords: [...(store.settings?.temporaryPasswords || []), newEntry] });
+        await editGuestPasses(passes => [...passes, newEntry]);
         return newEntry;
     },
 
     async deleteTemporaryPassword(id) {
-        const store = load();
-        if (!store.settings?.temporaryPasswords) return false;
-        const left = store.settings.temporaryPasswords.filter(p => p.id !== id);
-        if (left.length === store.settings.temporaryPasswords.length) return false;
-        await this.updateSettings({ temporaryPasswords: left });
-        return true;
+        return editGuestPasses(passes => (passes.some(p => p.id === id) ? passes.filter(p => p.id !== id) : null));
+    },
+
+    // Counts a guest login. A pass that was deleted meanwhile stays deleted.
+    async countGuestLogin(id) {
+        return editGuestPasses(passes => (passes.some(p => p.id === id)
+            ? passes.map(p => (p.id === id ? { ...p, usedCount: (Number(p.usedCount) || 0) + 1, lastUsedAt: new Date().toISOString() } : p))
+            : null));
     },
 
     getSavedMaintenanceEndTime() {

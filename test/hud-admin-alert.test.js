@@ -45,11 +45,9 @@ function renderHud({ bosses, focusMode }) {
         state: { bosses, events: [], serverOffset: 0, focusMode, lang: 'en', showLocation: false, timeZoneOffset: 7,
             settings: { hideInvasionBosses: false, invasionLabel: 'A9' } },
         dom: { bossListContainer: { innerHTML: '' } },
-        t: key => key,
-        cacheBossColor() {},
-        getCachedBossColor: () => null
+        t: key => key
     };
-    vm.runInNewContext(['hudAlertActive', 'getEffectiveColor', 'formatCountdown', 'formatSpawnClockTime', 'renderBossList']
+    vm.runInNewContext(['escapeText', 'hudAlertActive', 'getEffectiveColor', 'formatCountdown', 'formatSpawnClockTime', 'renderBossList']
         .map(extract).join('\n') + '\nrenderBossList();', ctx);
     return ctx.dom.bossListContainer.innerHTML;
 }

@@ -48,31 +48,9 @@ const state = {
     serverSnapshotStale: false
 };
 
-// Boss Color Cache to ensure custom font colors never revert to white
-const bossColorCache = new Map();
-
-function cacheBossColor(id, color) {
-    if (!id) return;
-    const numId = Number(id);
-    const clean = color && String(color).trim();
-    if (clean && clean !== '#ffffff') {
-        bossColorCache.set(numId, clean);
-        try { localStorage.setItem(`boss_color_${numId}`, clean); } catch (_) {}
-    }
-}
-
-function getCachedBossColor(id) {
-    if (!id) return null;
-    const numId = Number(id);
-    if (bossColorCache.has(numId)) return bossColorCache.get(numId);
-    try {
-        const stored = localStorage.getItem(`boss_color_${numId}`);
-        if (stored && stored !== '#ffffff') {
-            bossColorCache.set(numId, stored);
-            return stored;
-        }
-    } catch (_) {}
-    return null;
+// Names, places and labels are typed by people: show them as text, never as HTML.
+function escapeText(value) {
+    return String(value ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 }
 
 const I18N_HUD = {
@@ -143,8 +121,7 @@ const I18N_HUD = {
         hotkey_custom: 'กดปุ่มกำหนดเอง...',
         ph_press_key: 'กดปุ่มที่ต้องการ...',
         tooltip_save_hotkey: 'บันทึกปุ่มนี้',
-        toast_update_available: '🚀 New update available: v{version} [Click to update]',
-        toast_reloading: '🔄 System update found ({version}) reloading automatically...',
+        toast_reloading: '🔄 พบเวอร์ชันใหม่ ({version}) กำลังโหลดให้อัตโนมัติ...',
         toast_server_reload: '🔄 รีโหลดข้อมูลล่าสุดจากเซิร์ฟเวอร์...',
         status_connecting_hint: 'กำลังเชื่อมต่อข้อมูลบอส...<br><span style="font-size: 10px; color: #64748b;">(หากยังไม่ได้เข้าสู่ระบบ กรุณาเข้าสู่ระบบที่หน้าต่างหลัก)</span>',
         btn_open_main: '🪟 เปิดหน้าต่างหลัก',
@@ -218,8 +195,7 @@ const I18N_HUD = {
         hotkey_custom: 'Custom hotkey...',
         ph_press_key: 'Press desired key...',
         tooltip_save_hotkey: 'Save hotkey',
-        toast_update_available: '🚀 New update available: v{version} [Click to update]',
-        toast_reloading: '🔄 System update found ({version}) reloading automatically...',
+        toast_reloading: '🔄 New version ({version}). Reloading...',
         toast_server_reload: '🔄 Reloading latest data from server...',
         status_connecting_hint: 'Connecting to boss tracker...<br><span style="font-size: 10px; color: #64748b;">(Please make sure you are logged in on the main window)</span>',
         btn_open_main: '🪟 Open Main Window',
@@ -377,7 +353,7 @@ if (window.electronAPI) {
         window.electronAPI.getHudSettings().then(settings => {
             if (settings) {
                 if (settings.opacity) applyOpacity(Math.round(settings.opacity * 100), false);
-                if (settings.clickThroughHotkey) applyHotkey(settings.clickThroughHotkey, false);
+                if (settings.clickThroughHotkey) showHotkey(settings.clickThroughHotkey);
             }
         });
     }
@@ -641,10 +617,9 @@ function initFontSettings() {
 
     // Load initial font settings
     try {
-        const savedSize = Number(localStorage.getItem('dashboard.fontSize'));
         const savedFont = localStorage.getItem('dashboard.appFont');
         applyFontSettings(
-            Number.isFinite(savedSize) ? savedSize : 11,
+            Number(localStorage.getItem('dashboard.fontSize')) || 11,
             savedFont || 'Google Sans Flex',
             false
         );
@@ -685,7 +660,7 @@ function initFontSettings() {
                 if (dom.customHotkeyInput) dom.customHotkeyInput.focus();
             } else {
                 if (dom.customHotkeyRow) dom.customHotkeyRow.style.display = 'none';
-                applyHotkey(val, true);
+                saveHotkey(val);
             }
         });
     }
@@ -714,7 +689,7 @@ function initFontSettings() {
             e.stopPropagation();
             const customKey = dom.customHotkeyInput?.value?.trim();
             if (customKey) {
-                applyHotkey(customKey, true);
+                saveHotkey(customKey);
             }
         });
     }
@@ -828,12 +803,10 @@ function applyTextOpacity(val, save = true) {
     }
 }
 
-function applyHotkey(accelerator, save = true) {
-    if (!accelerator) return;
+function showHotkey(accelerator) {
     state.clickThroughHotkey = accelerator;
-    const displayLabel = formatHotkeyForDisplay(accelerator);
     if (dom.clickThroughLabel && !state.isClickThrough) {
-        dom.clickThroughLabel.textContent = displayLabel;
+        dom.clickThroughLabel.textContent = formatHotkeyForDisplay(accelerator);
     }
     updateClickThroughHint();
 
@@ -848,16 +821,16 @@ function applyHotkey(accelerator, save = true) {
             if (dom.customHotkeyInput) dom.customHotkeyInput.value = accelerator;
         }
     }
+}
 
-    if (save && window.electronAPI && typeof window.electronAPI.setHudHotkey === 'function') {
-        window.electronAPI.setHudHotkey({ type: 'clickThrough', hotkey: accelerator }).then((res) => {
-            if (res && res.ok) {
-                showHudToast(t('toast_hotkey_success', { key: displayLabel }), '#38bdf8');
-            } else {
-                showHudToast(t('toast_hotkey_fail', { key: displayLabel, error: res?.error || 'Already in use' }), '#f59e0b');
-            }
-        });
-    }
+// Windows can refuse a key (another program has it): the one that works stays, here and on screen.
+async function saveHotkey(accelerator) {
+    if (typeof window.electronAPI?.setHudHotkey !== 'function') return;
+    const res = await window.electronAPI.setHudHotkey({ type: 'clickThrough', hotkey: accelerator });
+    const key = formatHotkeyForDisplay(accelerator);
+    showHotkey(res?.ok ? accelerator : state.clickThroughHotkey);
+    if (res?.ok) showHudToast(t('toast_hotkey_success', { key }), '#38bdf8');
+    else showHudToast(t('toast_hotkey_fail', { key, error: res?.error || 'Already in use' }), '#f59e0b');
 }
 
 function renderFontPills() {
@@ -1026,6 +999,7 @@ function applyTrackerSnapshot(data) {
 
     if (Number.isFinite(data.serverTime)) {
         state.serverOffset = Number(data.serverTime) - Date.now();
+        state.openedAt ??= data.serverTime;
     }
 
     // Auto-update check: detect when a new version is deployed
@@ -1047,38 +1021,15 @@ function applyTrackerSnapshot(data) {
             }, 1500);
             return;
         }
-
-        // Option B: In-Game HUD Toast for new desktop version
-        const dismissedVer = localStorage.getItem('bossTracker.dismissedAppUpdate');
-        if (dismissedVer !== data.appVersion && !state.hasShownUpdateToast) {
-            state.hasShownUpdateToast = true;
-            const updateMsg = t('toast_update_available', { version: data.appVersion });
-            showHudToast(`
-                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;cursor:pointer;" onclick="if(window.electronAPI){window.electronAPI.showMainWindow();}try{localStorage.setItem('bossTracker.dismissedAppUpdate','${data.appVersion}');}catch(_){}">
-                    <span style="font-weight:600;">${updateMsg}</span>
-                    <span style="background:rgba(56,189,248,0.25);border:1px solid #38bdf8;padding:1px 6px;border-radius:4px;font-size:9.5px;font-weight:700;color:#38bdf8;white-space:nowrap;">⬇️</span>
-                </div>
-            `, '#38bdf8');
-        }
     }
 
-    // Force-reload check
-    if (data.forceReloadAt) {
-        const lastForce = localStorage.getItem('bossTracker.forceReloadAt');
-        if (!lastForce) {
-            localStorage.setItem('bossTracker.forceReloadAt', String(data.forceReloadAt));
-        } else if (Number(lastForce) < Number(data.forceReloadAt)) {
-            localStorage.setItem('bossTracker.forceReloadAt', String(data.forceReloadAt));
-            showHudToast(t('toast_server_reload'), '#38bdf8');
-            setTimeout(() => {
-                if (window.electronAPI && typeof window.electronAPI.reloadApp === 'function') {
-                    window.electronAPI.reloadApp();
-                } else {
-                    window.location.reload();
-                }
-            }, 1200);
-            return;
-        }
+    // Forced reload: once, and only for an order given after this HUD opened. The main window
+    // follows the same order by itself.
+    if (Date.parse(data.forceReloadAt) > state.openedAt) {
+        state.openedAt = Infinity;
+        showHudToast(t('toast_server_reload'), '#38bdf8');
+        setTimeout(() => window.location.reload(), 1200);
+        return;
     }
 
     // Server Announcement Banner
@@ -1127,17 +1078,6 @@ function applyTrackerSnapshot(data) {
     if (dom.chkShowInvasion) dom.chkShowInvasion.checked = !hideInv;
     if (dom.invasionStatusText) dom.invasionStatusText.textContent = !hideInv ? t('loc_show') : t('loc_hide');
 
-    if (Array.isArray(data.bosses)) {
-        for (const b of data.bosses) {
-            if (b.color && b.color !== '#ffffff') {
-                cacheBossColor(b.id, b.color);
-            } else {
-                const cached = getCachedBossColor(b.id);
-                if (cached) b.color = cached;
-            }
-        }
-    }
-
     state.bosses = data.bosses || [];
     state.events = data.events || [];
 
@@ -1172,16 +1112,7 @@ function getEffectiveColor(item, isInv) {
         const own = item.color ? String(item.color).trim() : '';
         return own || '#facc15';
     }
-    if (item.color) {
-        const clean = String(item.color).trim();
-        if (clean && clean !== '#ffffff') {
-            cacheBossColor(item.id, clean);
-            return clean;
-        }
-    }
-    const cached = getCachedBossColor(item.id);
-    if (cached) return cached;
-    return '#ffffff';
+    return String(item.color || '').trim() || '#ffffff';
 }
 
 // Rift at NOW: each game phase counts on its own, in the language picked (same labels as the
@@ -1281,7 +1212,8 @@ function renderBossList() {
         if (e.next_spawn) {
             const targetTs = new Date(e.next_spawn).getTime();
             const diff = targetTs - now;
-            const autoDoneMs = (e.auto_done_minutes || 10) * 60000;
+            // 0 = auto-done is off: it stays at NOW until the server takes it off the list.
+            const autoDoneMs = (e.auto_done_minutes ?? 10) * 60000 || Infinity;
             const isNow = e.pinned_alive || (diff <= 0 && diff > -autoDoneMs);
 
             if (isNow) {
@@ -1313,8 +1245,8 @@ function renderBossList() {
             fontColor = getEffectiveColor(item, isInv);
         }
         const glow = (fontColor && fontColor !== '#ffffff') ? `text-shadow: 0 0 8px ${fontColor}80;` : '';
-        const tag = isInv ? `[${state.settings.invasionLabel || 'L3'}] ` : (isEventItem ? `<span class="badge-event" style="background:rgba(56,189,248,0.2);color:#38bdf8;font-size:9px;padding:1px 4px;border-radius:4px;margin-right:4px;font-weight:700;">EVENT</span>` : '');
-        const loc = (state.showLocation && item.location) ? `<div class="boss-loc">(${item.location})</div>` : '';
+        const tag = isInv ? `[${escapeText(state.settings.invasionLabel || 'L3')}] ` : (isEventItem ? `<span class="badge-event" style="background:rgba(56,189,248,0.2);color:#38bdf8;font-size:9px;padding:1px 4px;border-radius:4px;margin-right:4px;font-weight:700;">EVENT</span>` : '');
+        const loc = (state.showLocation && item.location) ? `<div class="boss-loc">(${escapeText(item.location)})</div>` : '';
 
         let timerClass = 'timer-normal';
         let timerText = 'Unset';
@@ -1350,9 +1282,9 @@ function renderBossList() {
                     <div class="boss-info">
                         <div class="boss-name" 
                              data-boss-id="${item.id}" 
-                             data-boss-name="${item.name}" 
-                             style="color: ${fontColor}; ${glow}">
-                            ${tag}${isEventItem || typeof BossTrackerNames === 'undefined' ? item.name : BossTrackerNames.display(item, state.lang)}${maintBadge}${alertBadge}
+                             data-boss-name="${escapeText(item.name)}" 
+                             style="${escapeText(`color: ${fontColor}; ${glow}`)}">
+                            ${tag}${escapeText(isEventItem || typeof BossTrackerNames === 'undefined' ? item.name : BossTrackerNames.display(item, state.lang))}${maintBadge}${alertBadge}
                         </div>
                         ${loc}
                     </div>
@@ -1440,7 +1372,7 @@ function checkAlerts() {
     }
 }
 
-function showHudToast(htmlMessage, borderColor) {
+function showHudToast(message, borderColor) {
     if (!dom.toastContainer) return;
     // Keep max 3 active toasts stacked cleanly in Discord HUD overlay without wiping each other out
     while (dom.toastContainer.children.length >= 3) {
@@ -1449,7 +1381,7 @@ function showHudToast(htmlMessage, borderColor) {
     const toast = document.createElement('div');
     toast.className = 'toast-item';
     if (borderColor) toast.style.borderLeft = `3px solid ${borderColor}`;
-    toast.innerHTML = htmlMessage;
+    toast.textContent = message;
 
     dom.toastContainer.appendChild(toast);
     setTimeout(() => {

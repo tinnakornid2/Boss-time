@@ -201,7 +201,7 @@ function syncFullStore(ss, store) {
   var bHeaders = [
     'ID', 'Name', 'Location', 'Interval (Min)', 'Chance %', 'Is Invasion',
     'Color', 'Last Kill Time', 'Next Spawn Time', 'Pinned Alive', 'Auto Advanced',
-    'Post Maintenance', 'Pre Spawned', 'Updated At', 'Rift (JSON)', 'Server', 'Alert Sound'
+    'Post Maintenance', 'Pre Spawned', 'Updated At', 'Rift (JSON)', 'Server', 'Alert Sound', 'Thai Name'
   ];
   formatHeader(bSheet, bHeaders);
 
@@ -224,7 +224,8 @@ function syncFullStore(ss, store) {
         b.updated_at || new Date().toISOString(),
         riftCell(b),
         b.server_id || '',
-        b.alert_sound || ''
+        b.alert_sound || '',
+        b.name_th || ''
       ];
     });
     bSheet.getRange(2, 1, rows.length, bHeaders.length).setValues(rows);
@@ -287,7 +288,8 @@ function updateSingleBoss(ss, boss) {
     boss.updated_at || new Date().toISOString(),
     riftCell(boss),
     boss.server_id || '',
-    boss.alert_sound || ''
+    boss.alert_sound || '',
+    boss.name_th || ''
   ];
 
   if (rowIndex > 0) {
@@ -330,7 +332,7 @@ function syncEvents(ss, events) {
         ev.location || '',
         ev.event_time || '',
         days,
-        ev.auto_done_minutes || 10,
+        ev.auto_done_minutes == null ? 10 : ev.auto_done_minutes, // 0 = auto-done is off
         ev.done_on || '',
         ev.pinned_alive ? 'YES' : 'NO',
         ev.next_spawn || '',
@@ -463,7 +465,8 @@ function readFullStore(ss) {
         kind: rift ? 'rift' : undefined,
         rift: rift || undefined,
         server_id: row[15] ? String(row[15]) : undefined,
-        alert_sound: row[16] ? String(row[16]) : undefined
+        alert_sound: row[16] ? String(row[16]) : undefined,
+        name_th: row[17] ? String(row[17]) : undefined
       });
     }
   }
@@ -482,7 +485,7 @@ function readFullStore(ss) {
         location: String(erow[2]),
         event_time: cellText(erow[3], 'HH:mm', zone),
         occurs_on: String(erow[4]).split(',').map(function(s) { return s.trim(); }),
-        auto_done_minutes: Number(erow[5]) || 10,
+        auto_done_minutes: erow[5] === '' || isNaN(Number(erow[5])) ? 10 : Number(erow[5]),
         done_on: erow[6] ? cellText(erow[6], 'yyyy-MM-dd', zone) : null,
         pinned_alive: String(erow[7]) === 'YES',
         next_spawn: erow[8] ? String(erow[8]) : null,

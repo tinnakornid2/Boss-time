@@ -244,14 +244,13 @@ test('the Settings menu has an Admin-only Rift tab whose body is the rift panel 
     assert.match(server, /rift-panel\.js\?v=\$\{APP_VERSION\}/);
 });
 
-test('Settings → Events form gets a font color picker, saved through the Admin event color route', () => {
+test('Settings → Events form gets a font color picker, sent with the event itself', () => {
     const fs = require('node:fs');
     const path = require('node:path');
     const src = fs.readFileSync(path.join(__dirname, '../public/js/realtime-alerts.js'), 'utf8');
     assert.match(src, /function attachEventColorPickerToSettingsEvents\(\)/);
     assert.match(src, /attachEventColorPickerToSettingsEvents\(\);/, 'called with the other dialog helpers');
-    assert.match(src, /'\/events\/' \+ currentEvent\.id \+ '\/color'/);
-    assert.match(src, /pending_new_event_color_/);
+    assert.match(src, /value\.id = 'settings-event-color-val'/);
 });
 
 test('font color pickers in Settings never change the shared invasion color', () => {

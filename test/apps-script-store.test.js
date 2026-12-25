@@ -64,3 +64,24 @@ test('time and date cells saved by the old script are still read', () => {
     assert.equal(event.event_time, '21:00');
     assert.equal(event.done_on, '2026-12-15');
 });
+
+test('the sheet keeps the Thai name typed by Admin and an auto-done that is off', () => {
+    const ss = fakeSpreadsheet();
+    const boss = { id: 1, name: 'Valefar', name_th: 'เทมเพสต์', interval: 60 };
+    gs.syncFullStore(ss, {
+        bosses: [boss, { id: 2, name: 'Medusa', interval: 60 }],
+        allEvents: [{ id: 1, name: 'Siege', auto_done_minutes: 0 }, { id: 2, name: 'Raid', auto_done_minutes: 30 }, { id: 3, name: 'Old' }],
+        settings: {}
+    });
+    const read = () => plain(gs.readFullStore(ss)).store;
+    assert.deepEqual(read().bosses.map(b => b.name_th), ['เทมเพสต์', undefined]);
+    assert.deepEqual(read().allEvents.map(e => e.auto_done_minutes), [0, 30, 10]);
+
+    gs.updateSingleBoss(ss, { ...boss, name_th: 'พายุ' });
+    assert.equal(read().bosses[0].name_th, 'พายุ');
+    gs.updateSingleBoss(ss, { ...boss, name_th: null });
+    assert.equal(read().bosses[0].name_th, undefined, 'back to the built-in Thai name');
+
+    ss.tabs.Bosses.rows[2].length = 17; // a row saved by the script before this column
+    assert.equal(read().bosses[1].name_th, undefined);
+});

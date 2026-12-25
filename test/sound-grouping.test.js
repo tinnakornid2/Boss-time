@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const RiftSchedule = require('../public/js/rift-schedule');
 
 // Owner's rule 2026-12-16: bosses and events that spawn within 1 minute of each other sound once,
 // not once each. Every one of them still shows its own message.
@@ -22,7 +23,7 @@ function page({ before = 5, muted = [], spawnSound = 'default' } = {}) {
     const clock = { now: T0 };
     class FakeDate extends Date { static now() { return clock.now; } }
     const ctx = {
-        Math, Number, String, Map, Set, Array, JSON, Date: FakeDate,
+        Math, Number, String, Map, Set, Array, JSON, Date: FakeDate, window: { RiftSchedule },
         state: { bosses: new Map(), events: new Map(), serverOffset: 0, alerted: new Set(), initialAlertScanDone: false, soundGroups: new Map() },
         setting: (key) => (key === 'alertBeforeMinutes' ? before : false),
         isMuted: (id) => muted.includes(id), isInvasionHidden: () => false,
@@ -69,7 +70,7 @@ test('the spawned sound is not swallowed by a 1-minute "soon" sound, even with t
 test('a special boss with its own sound is still heard next to a normal boss', () => {
     const p = page();
     p.add(1, T0 + 10 * MIN);
-    p.add(2, T0 + 10 * MIN, { kind: 'rift', alert_sound: 'flute' });
+    p.add(2, T0 + 10 * MIN, { kind: 'rift', alert_sound: 'flute', rift: { open_at: new Date(T0 + 15 * MIN).toISOString() } });
     p.run(T0, T0 + 6 * MIN);
     assert.deepEqual(p.log.sounds, ['/alert.mp3', '/flute.mp3']);
 });

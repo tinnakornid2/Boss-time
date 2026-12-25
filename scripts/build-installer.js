@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
+const { removeInstalledFiles } = require('./installed-files');
 
 const rootDir = path.resolve(__dirname, '..');
 const desktopDir = path.join(rootDir, 'desktop-app');
@@ -121,7 +122,7 @@ Section "Uninstall"
   DeleteRegKey HKCU "Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Uninstall\\\\BossTracker"
   DeleteRegKey HKCU "Software\\\\BossTracker"
 
-  RMDir /r "$INSTDIR"
+  ${removeInstalledFiles(unpackedDir)}
 SectionEnd
 `;
 

@@ -36,8 +36,12 @@ Read this file completely before changing the project. This is a production boss
 - Never expose raw Firebase error messages or credential details through the health endpoint or status UI.
 - Passwords must survive deploys. Until an instance has loaded the cloud snapshot its cache is the bundled `store.json` (old passwords and timers), so on Vercel: refuse every write with 503, refuse logins with a "server is starting" message, and never call `updateSettings` from that cache.
 - Settings writes are per key (`syncSettingsUpdates`); never write the whole `settings` object.
-- A change is a success only when Firebase confirmed it: every mutation in `server/db.js` goes through `confirmSaved` or `editLists`, which put the cache back and throw `CLOUD_WRITE_FAILED` (answered as 503 "not saved" by the error handler at the end of `server/server.js`). Housekeeping nobody asked for uses `background: true`.
-- Adding, deleting or editing list items (bosses, events) runs through `editLists` → `firebase.transactionTracker` on the current cloud data, never by writing the cached list back. Before each change the server makes one empty read (`firebase.roundTrip`) so an instance that was asleep catches up; never do that for reads or polls.
+- A change is a success only when Firebase confirmed it: every mutation in `server/db.js` goes through `confirmSaved`, `editLists` or `editGuestPasses`, which put the cache back and throw (answered as 503 by the error handler at the end of `server/server.js`). A write returns `true` = confirmed, `false` = refused (`CLOUD_WRITE_FAILED`, "not saved") or `null` = no answer in 8 seconds (`CLOUD_WRITE_UNKNOWN`): it can still arrive, so never call that one "not saved". Every refusal carries a `message` people can read: the dashboard (Inertia) shows it in a pop-up (`sendMessagePage`), where plain JSON would appear as raw text.
+- Adding or deleting a boss and every event change run through `editLists` → `firebase.transactionTracker` on the current cloud data, never by writing the cached list back. A change to existing bosses (`updateBoss`, `batchUpdateBosses`) writes only the changed fields (`bosses/<index>/<field>`), never the whole boss: an instance that slept would put its old copy of the other fields back. Before each change the server makes one empty read (`firebase.roundTrip`) so an instance that was asleep catches up; never do that for reads or polls.
+- Several Vercel instances run at once, and an idle one is frozen: it hears nothing of the others until it asks Firebase something. So a read never writes: a double-click alert that ran out is worked out when it is read (`withoutExpiredAlert`), never cleared by a write. `test/two-servers.test.js` runs two real instances on one fake database; every new kind of write needs a case there.
+- `tracker/meta/lastBossId` and `lastEventId` keep the highest ID ever used, so a new boss or event never takes the ID of a deleted one (reset delays, alerts and logs are kept by ID).
+- Guest passes (`settings.temporaryPasswords`) are made, deleted and counted through `editGuestPasses`, on the current cloud list, never from the cached one; only deleting a game server drops its passes together with it, right after the catch-up. A login password this instance does not know is looked up in Firebase once before it is refused.
+- Force reload is the setting `forceReloadAt`, the same on every instance. Each page and the HUD reloads itself once, when the order is newer than its own opening by the server clock.
 - A full Firebase snapshot without a key means the list is empty (Firebase stores no empty lists).
 - Seed Firebase only when its root is confirmed `null` (`seedFullStoreIfEmpty`, a transaction). A read error is not an empty database: `fetchOnce` throws and nothing is written.
 
@@ -62,8 +66,13 @@ Read this file completely before changing the project. This is a production boss
 - A Member can receive alerts but cannot initiate shared alerts.
 - A poll snapshot is the whole list: a boss or event missing from it (deleted, done or skipped today) is dropped from the page at once, so it never alerts at its old time.
 - Live events are judged fresh by the server clock, never the device clock.
-- Background tabs do not poll. Admin changes that carry no boss (delete, event edit/skip, resets, log import, invasion switch) add a `data_changed` live event, and announcements an `announcement` one (`urgent`, `resent_at`, `server_id`), in the same atomic write as the change. A hidden tab then reads `/poll` once, or plays the announcement sound. Never put a message or other private text in a live event: `tracker/liveEvent` is publicly readable. Timer writes add no such event.
+- Background tabs do not poll. Admin changes that carry no boss (delete, event edit/skip, resets, log import, invasion switch) add a `data_changed` live event, and announcements an `announcement` one (`urgent`, `resent_at`, `server_id`), in the same atomic write as the change. A hidden tab then reads `/poll` once, or plays the announcement sound. It works out a boss's next cycles itself (`currentCycle`, the rules of `calculateBossAutoAdvance`) and reads `/poll` once after Thai midnight for the new day's events. A broken live line is opened again after 5 s, 15 s, 1 min, then every 5 min, and at once when the network is back or the page is hidden; only while it is down does a hidden page ask `/live-event`, every 30 s. Never put a message or other private text in a live event: `tracker/liveEvent` is publicly readable. Timer writes add no such event.
 - Rift phone alert: the "spawned" push follows the moment PURPLE reported the run (`rift_hook_at`), so "PURPLE late by (sec)" cannot make it miss the tick window; the time shown stays the lobby time.
+
+## Events
+
+- An event is listed from its day's midnight, or 60 minutes before the start when that is still the day before (`EVENT_LEAD_MS`, as long as the longest phone alert), until its auto-done time, also past midnight. Auto-done `0` is off, as the form says: the event stays until its day ends or Admin marks it.
+- "Done" and "skip" count for the day the event is listed with (`db.eventDate`), never for the next one, even when the click comes after the event ended.
 
 ## Firebase quota and data safety
 
@@ -105,7 +114,7 @@ Before production deployment:
 > Preserve `server/data/store.json` byte-for-byte around tests, verify its SHA-256 before/after, and never include it in staged or deployed files.
 
 1. Run syntax checks for changed JavaScript files.
-2. Run `npm test`; the Unset, five-minute NOW, Still Alive, and catch-up tests must pass. `npm test` (`scripts/run-tests.js`) runs against a temp copy of `store.json` with `BOSS_TRACKER_OFFLINE=1`, so it never touches user data or a real database.
+2. Run `npm test`; the Unset, five-minute NOW, Still Alive, and catch-up tests must pass. `npm test` (`scripts/run-tests.js`) runs against a temp copy of `store.json` with `BOSS_TRACKER_OFFLINE=1`, so it never touches user data or a real database. A test that loads a server module requires `./helpers/isolated-data` (or `two-servers`) first; `test/test-isolation.test.js` checks it.
 3. Review the staged file list and exclude `server/data/store.json` and secrets.
 4. Obtain explicit user permission to deploy. Do NOT deploy without this confirmation.
 5. Deploy through GitHub/Vercel and verify the production version, authentication boundary, Firebase readiness, browser console, and relevant user flow.
@@ -114,6 +123,7 @@ Before production deployment:
 ## Parallel Google Sheets Mirror & Failover
 
 - Parallel mirroring: Every boss/event/settings mutation is asynchronously mirrored to Google Sheets via `server/google-sheets.js` and `google_apps_script/Code.gs`.
+- A field that must survive an outage needs its place in `Code.gs` four times: the header, the full sync, the single row and `readFullStore`; add it as the last column, and the owner has to deploy the script again. A double-click alert is never restored from the sheet, which does not know when it ends.
 - Zero Countdown Traffic: Never mirror countdown ticks or second-level loops to Google Sheets.
 - Auto-Failover: If Firebase suffers quota exhaustion or service outage, `db.getActiveSource()` resolves to `'google-sheets'`, and the backend dynamically serves/fetches store snapshots from Google Sheets.
 - View-only: while an instance runs from the Google Sheets copy every change is refused (`BACKUP_READ_ONLY`) and only devices already logged in can view; the sheet holds `sessionChecks` (fingerprints), never password hashes. An instance that starts during an outage knows the sheet only from the Vercel variables `GOOGLE_SCRIPT_WEBAPP_URL` and `GOOGLE_SCRIPT_SECRET_TOKEN`.
@@ -125,7 +135,7 @@ Before production deployment:
 ## Phone Alerts (Web Push)
 
 - iPhone (iOS 16.4+, Home Screen app only) and Android/desktop browsers receive boss/event alerts through Web Push: `public/manifest.webmanifest`, `public/sw.js` (no fetch handler, no caching), `public/js/push-notifications.js` (🔔 panel + bilingual guide), `server/push.js`, `server/routes/push.js`.
-- Timing is computed in memory from the same boss state and auto-advance as the dashboard. A Google Apps Script trigger (`pushTick` in `google_apps_script/Code.gs`) calls `POST /api/push/tick` once a minute with the `x-push-tick-secret` header. The tick never reads Firebase on a warm instance and never writes Firebase on a timer; it refuses to run until the cloud snapshot is loaded. Vercel spreads ticks over several instances, so the alert window must never come from per-instance memory: the trigger sends back the previous tick's `until` as `since` (stored in Script Property `PUSH_TICK_SINCE`), and without it the window is exactly the last 60 seconds.
+- Timing is computed in memory from the same boss state and auto-advance as the dashboard. A Google Apps Script trigger (`pushTick` in `google_apps_script/Code.gs`) calls `POST /api/push/tick` once a minute with the `x-push-tick-secret` header. The tick reads nothing from Firebase on an instance that stayed awake and never writes Firebase on a timer. An instance that slept (`firebase.hasSlept`) may hold old boss times, so it asks Firebase once first (`db.catchUpAfterSleep`), and so does the midnight snapshot. Without that answer, or before the cloud snapshot is loaded, the reply is 503 and the trigger covers the same minutes again (up to 3); the second time in a row Firebase is down, so alerts and the log go on from the times the instance has. Vercel spreads ticks over several instances, so the alert window must never come from per-instance memory: the trigger sends back the previous tick's `until` as `since` (stored in Script Property `PUSH_TICK_SINCE`), and without it the window is exactly the last 60 seconds.
 - Subscriptions and per-device preferences live outside the tracker root at `push/subscriptions` (`push_preview/` on previews, `push_local/` locally). Writes happen only on subscribe/update/remove and bump `tracker/meta/dataRevision` in the same write. They are per device, never part of shared settings.
 - Devices are authorized by the password fingerprint they logged in with; a password change or expired guest pass stops their alerts. Any logged-in role may manage its own device; only Admin can trigger the shared admin alert, which is pushed immediately from `POST /bosses/:id/notify`.
 - Invasion bosses follow the shared dashboard visibility (`hideInvasionBosses`): while hidden, no invasion alert of any kind is sent. Each device also has its own `invasion` switch, and the 🔔 panel lists invasion bosses separately.
@@ -141,6 +151,7 @@ Before production deployment:
 - Dual-Language System: English is default (`en`), toggleable to Thai (`th`) via header button.
 - Boss names follow the language (owner 2026-12-24, replaces the old "never translate" rule). `boss.name` stays English and is the only name used for identity, matching, logs and the PURPLE hook. `public/js/boss-names.js` picks the shown text: Admin's `name_th`, then the built-in l2mdb list, then `name`. Never save a Thai name into `boss.name` from the display layer. Event names are never translated.
 - `name_th` is written only when Admin saves a different Thai name, and covers every boss with the same name (a server Admin only reaches its own server). `desktop-app/overlay/boss-names.js` must stay an identical copy.
+- What people type (boss, event and server names, places, labels, guest passes) is escaped wherever it goes into HTML: `escapeText` in `realtime-alerts.js`, `server.js` and the HUD. A time typed in an announcement is never converted to the selected time zone (`data-typed`).
 - Unified Tooltips: Style #1 amber balloon with arrow (`#custom-unified-tooltip`) unifies all interactive tooltips.
 
 ## Custom Boss & Event Font Color System
@@ -148,14 +159,15 @@ Before production deployment:
 - Per-Boss & Per-Event Font Color: Admin can customize font colors individually via the Edit Boss / Edit Event modal (`🎨 สีตัวอักษรบอส` / `🎨 สีตัวอักษรกิจกรรม`).
 - Presets: 22-color palette + Native Color Picker.
 - Strict Event Isolation: Boss colors and Invasion colors never bleed into Event rows. Events maintain their distinct identity (`data-event-id`, `data-is-event`) and default cyan-sky gradient unless a custom color is specified.
-- Live Realtime Sync: Saves via `PUT /bosses/:id/color` and `PUT /events/:id/color`, updates Firebase RTDB with atomic revision bump, and mirrors to Google Sheets.
+- Live Realtime Sync: the boss and event forms send the picked colour with the rest of the form (`scripts/patch-dashboard-colors-and-polling.js`), for the item found by ID, never by name. No colour means the default one: never keep a colour on a device, or one set back to default stays old there. `PUT /bosses/:id/color` and `PUT /events/:id/color` change a colour alone. Each save updates Firebase RTDB with an atomic revision bump and mirrors to Google Sheets.
 - Client Reconcile: `reconcileBossRows()` and `reconcileEventRows()` automatically apply font colors and glowing text-shadows without reordering React DOM nodes.
 
 ## Windows Desktop App, NSIS Installer & Zero-Vercel-Deploy Release
 
-- Windows Installer: `scripts/build-installer.js` compiles native NSIS `BossTracker-Setup.exe` with desktop shortcut icon (`Boss Tracker.lnk`) and Start Menu entry.
-- Zero Vercel Deploy Rule: When changing desktop app/HUD code, DO NOT deploy Vercel. Release desktop app independently using `npm run release:desktop` (`scripts/release-desktop-app.js`) to GitHub Releases.
-- In-App Auto-Update: Polling checks GitHub releases every 20 minutes. Shows update banner in Main Window and glowing golden badge in Mini HUD. User clicking update triggers background download with percentage progress, silent NSIS execution (`/S`), and seamless app restart.
+- Windows Installer: `scripts/build-installer.js` compiles native NSIS `BossTracker-Setup.exe` with desktop shortcut icon (`Boss Tracker.lnk`) and Start Menu entry. The uninstaller removes only the files the app put there (`scripts/installed-files.js`), never the whole folder: people install into folders that hold other files.
+- Zero Vercel Deploy Rule: When changing desktop app/HUD code, DO NOT deploy Vercel. Release desktop app independently using `npm run release:desktop` (`scripts/release-desktop-app.js`) to GitHub Releases. The release stays a draft until both files are up, because every app looks at the latest release.
+- In-App Auto-Update: Polling checks GitHub releases every 20 minutes. Shows update banner in Main Window and glowing golden badge in Mini HUD. User clicking update triggers background download with percentage progress, silent NSIS execution (`/S`), and seamless app restart. A new web version is never announced as an app update, on the web or in the HUD.
+- HUD hotkey: a new key is shown only once Windows accepted it; a refused one leaves the working key, on screen and in use.
 - Authentication-Gated HUD: Mini HUD (`hudWindow`) remains completely hidden and displays nothing until the user logs in at `mainWindow`. On logout or unauthenticated session, HUD closes immediately.
 - Comprehensive Guide: See `docs/DESKTOP_APP_DEVELOPER_GUIDE.md` for full developer onboarding.
 

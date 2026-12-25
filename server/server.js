@@ -187,6 +187,18 @@ app.use((req, res, next) => {
     next();
 });
 
+// The dashboard (Inertia) shows a page reply in a pop-up, which is how Admin sees that a change
+// failed. A JSON reply would appear there as raw text.
+function sendMessagePage(res, message) {
+    res.type('html').send(`<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Boss Tracker</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#09090b;color:#fff;font-family:system-ui}main{max-width:420px;padding:24px;text-align:center;line-height:1.7}strong{color:#fbbf24}</style></head><body><main><strong>⚠️</strong><p>${escapeHtml(message)}</p></main></body></html>`);
+}
+
+app.use((req, res, next) => {
+    const json = res.json.bind(res);
+    if (req.headers['x-inertia']) res.json = body => (res.statusCode >= 400 && body?.message ? sendMessagePage(res, body.message) : json(body));
+    next();
+});
+
 // Safe JSON parse error handler
 app.use((err, req, res, next) => {
     if (err instanceof SyntaxError && err.status === 400 && 'body' in err) {
@@ -1237,6 +1249,11 @@ function renderHtml(pageData, title = '#Kain7') {
             if (inp) inp.value = pwd;
         }
 
+        // Text that Admin typed, inside HTML.
+        function escapeText(value) {
+            return String(value).replace(/[&<>"']/g, (char) => '&#' + char.charCodeAt(0) + ';');
+        }
+
         function fetchGuestPasswords() {
             const tbody = document.getElementById('guest-table-body');
             if (!tbody) return;
@@ -1255,9 +1272,9 @@ function renderHtml(pageData, title = '#Kain7') {
                             ? '<span class="guest-status-badge expired">🔴 ' + (isTh() ? 'หมดอายุ' : 'Expired') + '</span>'
                             : '<span class="guest-status-badge active">🟢 ' + (isTh() ? 'ใช้ได้ (' : 'Active (') + (p.remainingMinutes > 60 ? Math.floor(p.remainingMinutes/60) + (isTh() ? ' ชม.' : 'h') : p.remainingMinutes + (isTh() ? ' นาที' : 'm')) + ')</span>';
                         return '<tr>' +
-                            '<td><b>' + (p.label || 'Guest') + '</b><br><span style="font-size:9.5px; color:#71717a;">' + (isTh() ? 'ใช้แล้ว ' + (p.usedCount || 0) + ' ครั้ง' : 'Used ' + (p.usedCount || 0) + ' times') + '</span></td>' +
-                            '<td><code style="background:rgba(255,255,255,0.1); padding:2px 6px; border-radius:4px; color:#fbbf24;">' + p.password + '</code> ' +
-                            '<button type="button" class="pwd-btn-secondary" style="padding:2px 5px; font-size:9px;" onclick="copyGuestPassword(\\'' + p.password + '\\', this)">📋</button></td>' +
+                            '<td><b>' + escapeText(p.label || 'Guest') + '</b><br><span style="font-size:9.5px; color:#71717a;">' + (isTh() ? 'ใช้แล้ว ' + (p.usedCount || 0) + ' ครั้ง' : 'Used ' + (p.usedCount || 0) + ' times') + '</span></td>' +
+                            '<td><code style="background:rgba(255,255,255,0.1); padding:2px 6px; border-radius:4px; color:#fbbf24;">' + escapeText(p.password) + '</code> ' +
+                            '<button type="button" class="pwd-btn-secondary" style="padding:2px 5px; font-size:9px;" data-password="' + escapeText(p.password) + '" onclick="copyGuestPassword(this.dataset.password, this)">📋</button></td>' +
                             '<td style="font-size:10px;">' + expStr + '</td>' +
                             '<td>' + badge + '</td>' +
                             '<td style="text-align:right;"><button type="button" class="pwd-btn-secondary" style="padding:2px 6px; color:#f87171; border-color:rgba(239,68,68,0.4);" onclick="deleteGuestPassword(\\'' + p.id + '\\')">🗑️</button></td>' +
@@ -2282,7 +2299,6 @@ app.all(['/', '/dashboard'], async (req, res) => {
         res.set('Content-Type', 'text/html; charset=utf-8');
         return res.status(503).send(`<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="2"><title>Loading Boss Tracker</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#09090b;color:#fff;font-family:system-ui}.box{text-align:center}.spin{margin:0 auto 16px;width:32px;height:32px;border:3px solid #3f3f46;border-top-color:#f59e0b;border-radius:50%;animation:s 1s linear infinite}@keyframes s{to{transform:rotate(360deg)}}p{color:#a1a1aa}</style></head><body><main class="box"><div class="spin"></div><strong>Loading latest boss data</strong><p>กำลังโหลดข้อมูลบอสล่าสุด ระบบจะลองใหม่อัตโนมัติ</p></main></body></html>`);
     }
-    await db.expireBossAlerts();
     await db.autoAdvanceOverdueBosses();
     sendInertia(req, res, 'dashboard', getDashboardProps(req), dashboardUrl(req));
 });
@@ -2310,6 +2326,17 @@ app.get('/login', (req, res) => {
     }, '/login');
 });
 
+// Everything the typed password opens, from this instance's settings.
+function matchPassword(pass, settings) {
+    const admin = verifyPassword(pass, settings.adminPassword, settings.adminPasswordHash);
+    const member = verifyPassword(pass, settings.memberPassword, settings.memberPasswordHash);
+    // A server's own Member password (game servers): the session is locked to that server.
+    const server = !admin && !member && Object.entries(Servers.rawServers(settings))
+        .find(([, entry]) => entry.memberPasswordHash && verifyPassword(pass, null, entry.memberPasswordHash));
+    const guest = (settings.temporaryPasswords || []).find(t => verifyPassword(pass, t.password, t.passwordHash));
+    return { admin, member, server: server ? { role: 'member', server: server[0] } : null, guest: guest || null };
+}
+
 // POST /login -> Authenticate
 app.post('/login', limitLogin, async (req, res) => {
     if (process.env.VERCEL || !db.isCloudDataReady()) {
@@ -2321,33 +2348,21 @@ app.post('/login', limitLogin, async (req, res) => {
     const text = value => (typeof value === 'string' ? value.trim() : '');
     const user = (text(name) || text(username)).toLowerCase();
     const pass = text(password);
-    const settings = db.getSettings();
     // Without the cloud snapshot, settings are the bundled store.json: checking passwords
     // against them would accept old passwords and reject the current ones.
     const cloudNotReady = Boolean(process.env.VERCEL) && !db.isCloudDataReady();
-
-    const isAdminPass = !cloudNotReady && verifyPassword(pass, settings.adminPassword, settings.adminPasswordHash);
-    const isMemberPass = !cloudNotReady && verifyPassword(pass, settings.memberPassword, settings.memberPasswordHash);
+    let match = cloudNotReady ? {} : matchPassword(pass, db.getSettings());
+    // An idle instance may not know a password made a moment ago: ask Firebase once before saying no.
+    if (!cloudNotReady && !Object.values(match).some(Boolean)) {
+        const known = db.getDataRevision();
+        await db.catchUp();
+        if (db.getDataRevision() !== known) match = matchPassword(pass, db.getSettings());
+    }
+    const settings = db.getSettings();
+    const { admin: isAdminPass, member: isMemberPass, server: serverLogin, guest: guestEntry } = match;
 
     let sessionRole = null;
     let errorMessage = null;
-    let guestEntry = null;
-
-    // A server's own Member password (game servers): the session is locked to that server.
-    let serverLogin = null;
-    if (!cloudNotReady && !isAdminPass && !isMemberPass) {
-        for (const [serverId, entry] of Object.entries(Servers.rawServers(settings))) {
-            if (entry.memberPasswordHash && verifyPassword(pass, null, entry.memberPasswordHash)) { serverLogin = { role: 'member', server: serverId }; break; }
-        }
-    }
-
-    const tempPasswords = cloudNotReady ? [] : (settings.temporaryPasswords || []);
-    for (const t of tempPasswords) {
-        if (verifyPassword(pass, t.password, t.passwordHash)) {
-            guestEntry = t;
-            break;
-        }
-    }
 
     // Smart role resolution: verify password and grant matching role
     if (user === 'admin' && isAdminPass) {
@@ -2383,9 +2398,7 @@ app.post('/login', limitLogin, async (req, res) => {
     }
 
     if (sessionRole === 'guest' && guestEntry) {
-        guestEntry.usedCount = (guestEntry.usedCount || 0) + 1;
-        guestEntry.lastUsedAt = new Date().toISOString();
-        db.updateSettings({ temporaryPasswords: tempPasswords }).catch(e => console.error('Guest stats update error:', e));
+        db.countGuestLogin(guestEntry.id).catch(e => console.error('Guest stats update error:', e.code || e.message));
     }
 
     if (!sessionRole) {
@@ -2454,8 +2467,9 @@ app.post('/api/push/tick', async (req, res) => {
     res.set('Cache-Control', 'no-store');
     if (!process.env.PUSH_TICK_SECRET) return res.status(503).json({ success: false, message: 'Push trigger is not configured' });
     if (!hasValidPushTickSecret(req)) return res.status(401).json({ success: false, message: 'Invalid trigger secret' });
-    // Never alert from the bundled fallback data.
-    if (process.env.VERCEL && !db.isCloudDataReady()) return res.status(503).json({ success: false, message: 'Data not ready' });
+    // Never alert from the bundled fallback data, nor from times an instance slept through: the
+    // trigger covers the same minutes again next time.
+    if ((process.env.VERCEL && !db.isCloudDataReady()) || !(await db.catchUpAfterSleep())) return res.status(503).json({ success: false, message: 'Data not ready' });
     try {
         const result = await push.tick({
             bosses: db.getBosses(),
@@ -2492,12 +2506,12 @@ function snapshotAllServers(settings, now) {
 
 // GET /api/report/snapshot -> midnight log snapshot for the Apps Script trigger
 // (invasionLogTick, Mon/Wed/Fri). Same secret as the push tick. Built from the in-memory
-// cache: no Firebase read on a warm instance and no write at all.
-app.get('/api/report/snapshot', (req, res) => {
+// cache: no Firebase read on an instance that stayed awake, and no write at all.
+app.get('/api/report/snapshot', async (req, res) => {
     res.set('Cache-Control', 'no-store');
     if (!process.env.PUSH_TICK_SECRET) return res.status(503).json({ success: false, message: 'Trigger is not configured' });
     if (!hasValidPushTickSecret(req)) return res.status(401).json({ success: false, message: 'Invalid trigger secret' });
-    if (process.env.VERCEL && !db.isCloudDataReady()) return res.status(503).json({ success: false, message: 'Data not ready' });
+    if ((process.env.VERCEL && !db.isCloudDataReady()) || !(await db.catchUpAfterSleep())) return res.status(503).json({ success: false, message: 'Data not ready' });
     const settings = db.getSettings();
     const now = Date.now();
     res.json({
@@ -2742,8 +2756,6 @@ app.post('/api/report/sheets', requireAdmin, async (req, res) => {
     res.status(result.success ? 200 : 502).json(result);
 });
 
-let forceReloadAt = null;
-
 // GET /poll -> Real-time polling
 app.get('/poll', async (req, res) => {
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
@@ -2751,7 +2763,6 @@ app.get('/poll', async (req, res) => {
         res.set('Retry-After', '2');
         return res.status(503).json({ notReady: true, stale: true, source: 'local-fallback', serverTime: Date.now() });
     }
-    await db.expireBossAlerts();
     await db.autoAdvanceOverdueBosses();
     const settings = db.getSettings();
     const scoped = serverScopedData(req);
@@ -2772,7 +2783,7 @@ app.get('/poll', async (req, res) => {
         invasionColor: scoped.invasionColor,
         resetTimeConfigs: db.getResetConfigs(),
         savedMaintenanceEndTime: serverSettingOf(scoped.server, 'savedMaintenanceEndTime'),
-        forceReloadAt: forceReloadAt,
+        forceReloadAt: settings.forceReloadAt || null,
         liveEvent: liveEventFor(db.getLiveEvent(), currentServer(req)),
         recentLiveEvents: (db.getRecentLiveEvents() || []).filter(ev => liveEventFor(ev, currentServer(req))),
         dataRevision: db.getDataRevision(),
@@ -2958,7 +2969,7 @@ async function updateRiftBoss(req, res, boss, body) {
         }
         if (body.name !== undefined) {
             if (typeof body.name !== 'string' || !body.name.trim() || body.name.trim().length > 100) {
-                return res.status(400).json({ success: false, message: 'Invalid boss name' });
+                return res.status(400).json({ success: false, message: BAD_NAME });
             }
             updates.name = body.name.trim();
         }
@@ -2974,23 +2985,30 @@ async function updateRiftBoss(req, res, boss, body) {
     return riftReply(req, res, updated);
 }
 
+const BAD_NAME = 'ชื่อบอสต้องมี 1 ถึง 100 ตัวอักษร / Invalid boss name. Use 1 to 100 characters.';
+const BAD_INTERVAL = 'รอบเกิดไม่ถูกต้อง ใส่เป็นชั่วโมง:นาที ตั้งแต่ 00:01 ถึง 168:00 เช่น 10:00 / Invalid boss interval. Enter hours:minutes from 00:01 to 168:00, for example 10:00.';
+// "HH:MM" or minutes from a form -> minutes; null when it is not a usable spawn interval.
+function intervalMinutesOf(value) {
+    const time = /^(\d{1,3}):(\d{1,2})$/.exec(String(value).trim());
+    const minutes = time ? Number(time[1]) * 60 + Number(time[2]) : Number(value);
+    return minutes > 0 && minutes <= 10080 ? minutes : null;
+}
+
+// The first spawn after now, in whole cycles from the given time.
+function nextCycle(fromMs, intervalMinutes, now = Date.now()) {
+    const cycle = intervalMinutes * 60000;
+    return new Date(fromMs > now ? fromMs : fromMs + (Math.floor((now - fromMs) / cycle) + 1) * cycle);
+}
+
 // POST /bosses -> Create boss
 app.post('/bosses', requireAdmin, async (req, res) => {
     const { name, location, interval, chance_of_appearing, chanceOfAppearing, is_invasion, isInvasion, last_kill_time, color } = req.body;
     if (typeof name !== 'string' || !name.trim() || name.trim().length > 100) {
-        return res.status(400).json({ success: false, message: 'Invalid boss name' });
+        return res.status(400).json({ success: false, message: BAD_NAME });
     }
     if (req.body.kind === 'rift') return createRiftBoss(req, res);
-    let intervalMinutes = 60;
-    if (typeof interval === 'string' && interval.includes(':')) {
-        const [h, m] = interval.split(':').map(Number);
-        intervalMinutes = (h || 0) * 60 + (m || 0);
-    } else {
-        intervalMinutes = Number(interval) || 60;
-    }
-    if (!Number.isFinite(intervalMinutes) || intervalMinutes <= 0 || intervalMinutes > 10080) {
-        return res.status(400).json({ success: false, message: 'Invalid boss interval' });
-    }
+    const intervalMinutes = interval === undefined ? 60 : intervalMinutesOf(interval);
+    if (!intervalMinutes) return res.status(400).json({ success: false, message: BAD_INTERVAL });
 
     let spawnTime = null;
     let killTime = last_kill_time || null;
@@ -3040,7 +3058,7 @@ app.put('/bosses/:id', requireAdmin, async (req, res) => {
         } else {
             const killDate = new Date(body.last_kill_time);
             if (!isNaN(killDate.getTime())) {
-                const intervalMinutes = boss.interval || 60;
+                const intervalMinutes = boss.interval > 0 ? boss.interval : 60;
                 let spawnDate = new Date(killDate.getTime() + intervalMinutes * 60000);
                 let autoAdvanced = false;
 
@@ -3049,9 +3067,7 @@ app.put('/bosses/:id', requireAdmin, async (req, res) => {
                 // automatically calculate and roll forward by interval cycles to the next upcoming future spawn.
                 const now = Date.now();
                 if (spawnDate.getTime() < now) {
-                    while (spawnDate.getTime() <= now) {
-                        spawnDate = new Date(spawnDate.getTime() + intervalMinutes * 60000);
-                    }
+                    spawnDate = nextCycle(spawnDate.getTime(), intervalMinutes, now);
                     autoAdvanced = true;
                 }
 
@@ -3065,11 +3081,8 @@ app.put('/bosses/:id', requireAdmin, async (req, res) => {
         }
     } else if (body.not_spawned) {
         let currentNext = boss.next_spawn ? new Date(boss.next_spawn) : new Date();
-        const intervalMinutes = boss.interval || 60;
-        let advanced = new Date(currentNext.getTime() + intervalMinutes * 60000);
-        while (advanced.getTime() <= Date.now()) {
-            advanced = new Date(advanced.getTime() + intervalMinutes * 60000);
-        }
+        const intervalMinutes = boss.interval > 0 ? boss.interval : 60;
+        const advanced = nextCycle(currentNext.getTime() + intervalMinutes * 60000, intervalMinutes);
         updates.next_spawn = advanced.toISOString();
         updates.last_kill_time = new Date(advanced.getTime() - intervalMinutes * 60000).toISOString();
         updates.auto_advanced = true;
@@ -3102,12 +3115,8 @@ app.put('/bosses/:id', requireAdmin, async (req, res) => {
         Object.assign(updates, thaiNameUpdate(body, boss));
         if (body.location !== undefined) updates.location = body.location;
         if (body.interval !== undefined) {
-            if (typeof body.interval === 'string' && body.interval.includes(':')) {
-                const [h, m] = body.interval.split(':').map(Number);
-                updates.interval = (h || 0) * 60 + (m || 0);
-            } else {
-                updates.interval = Number(body.interval) || 60;
-            }
+            updates.interval = intervalMinutesOf(body.interval);
+            if (!updates.interval) return res.status(400).json({ success: false, message: BAD_INTERVAL });
             if (boss.last_kill_time) {
                 const killDate = new Date(boss.last_kill_time);
                 if (!isNaN(killDate.getTime())) {
@@ -3554,8 +3563,7 @@ app.put('/events/:id', requireAdmin, async (req, res) => {
     const event = db.getEvent(id);
     if (event) {
         if (body.mark_done || body.mark_skipped) {
-            const todayStr = db.getThaiDateInfo().dateStr;
-            await db.updateEvent(id, { done_on: todayStr, pinned_alive: false });
+            await db.updateEvent(id, { done_on: db.eventDate(event), pinned_alive: false });
         } else if (body.pin_alive) {
             await db.updateEvent(id, { pinned_alive: !event.pinned_alive });
         } else if (body.undo_exception) {
@@ -3573,7 +3581,7 @@ app.put('/events/:id', requireAdmin, async (req, res) => {
                 location: body.location || '',
                 event_time: body.event_time,
                 occurs_on: body.occurs_on,
-                auto_done_minutes: body.auto_done_minutes !== undefined ? Number(body.auto_done_minutes) : (event.auto_done_minutes || 10)
+                auto_done_minutes: body.auto_done_minutes === undefined ? undefined : Number(body.auto_done_minutes)
             };
             if (body.color !== undefined) updates.color = body.color ? String(body.color).trim() : null;
             await db.updateEvent(id, updates);
@@ -3592,7 +3600,7 @@ app.post('/events', requireAdmin, async (req, res) => {
         color: req.body.color ? String(req.body.color).trim() : null,
         event_time: req.body.event_time || '21:00',
         occurs_on: req.body.occurs_on || ['saturday', 'sunday'],
-        auto_done_minutes: Number(req.body.auto_done_minutes) || 10,
+        auto_done_minutes: req.body.auto_done_minutes,
         server_id: currentServer(req).id
     });
     return respondInertiaOrRedirect(req, res, '/');
@@ -3665,8 +3673,11 @@ app.post('/announcement/resend', requireAdmin, async (req, res) => {
     return respondInertiaOrRedirect(req, res, '/');
 });
 
-app.post('/force-reload', requireMainAdmin, (req, res) => {
-    forceReloadAt = new Date().toISOString();
+// The order is kept in the cloud: every instance must answer /poll with the same one. A screen
+// reloads once, when the order is newer than its page (public/js/realtime-alerts.js).
+app.post('/force-reload', requireMainAdmin, async (req, res) => {
+    const forceReloadAt = new Date().toISOString();
+    await db.updateSettings({ forceReloadAt }, { liveEvent: dataChanged() });
     if (req.headers.accept && req.headers.accept.includes('application/json') && !req.headers['x-inertia']) {
         return res.json({ ok: true, forceReloadAt });
     }
@@ -3749,6 +3760,7 @@ app.all(['/settings/appearance', '/settings/password', '/settings/profile'], (re
 
 // Every failed request ends here, so it always gets an answer.
 const SAVE_ERRORS = {
+    CLOUD_WRITE_UNKNOWN: 'ฐานข้อมูลตอบช้า ยังไม่รู้ว่าบันทึกแล้วหรือยัง ดูค่าบนหน้าจอก่อนกดซ้ำ / The database is slow: this may or may not be saved. Check the screen before you try again.',
     CLOUD_WRITE_FAILED: 'ยังไม่ได้บันทึก: ติดต่อฐานข้อมูลไม่ได้ กรุณาลองใหม่อีกครั้ง / Not saved: the database did not answer. Try again.',
     BACKUP_READ_ONLY: 'ยังไม่ได้บันทึก: ฐานข้อมูลหลักขัดข้อง ตอนนี้ดูได้อย่างเดียว / Not saved: the database is down, view only for now.',
     CLOUD_NOT_READY: 'ยังไม่ได้บันทึก: ระบบกำลังเริ่มต้น กรุณาลองใหม่ในไม่กี่วินาที / Not saved: the server is starting. Try again in a few seconds.'
@@ -3760,10 +3772,9 @@ app.use((err, req, res, next) => {
     if (status >= 500) console.error(`[Error] ${req.method} ${req.path}:`, err.code || err.message);
     const message = notSaved || (status < 500 ? 'คำขอไม่ถูกต้อง / Bad request' : 'ระบบขัดข้อง กรุณาลองใหม่ / Something went wrong. Try again.');
     res.status(status).set('Cache-Control', 'no-store');
-    // The dashboard (Inertia) shows a page reply in a pop-up, which is how Admin sees that the save failed.
     const wantsPage = req.headers['x-inertia'] || String(req.headers.accept || '').includes('text/html');
     if (!wantsPage) return res.json({ success: false, notSaved: Boolean(notSaved), message, error: message });
-    res.type('html').send(`<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Boss Tracker</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#09090b;color:#fff;font-family:system-ui}main{max-width:420px;padding:24px;text-align:center;line-height:1.7}strong{color:#fbbf24}</style></head><body><main><strong>⚠️</strong><p>${escapeHtml(message)}</p></main></body></html>`);
+    sendMessagePage(res, message);
 });
 
 // Start Server with auto port retry

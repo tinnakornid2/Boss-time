@@ -187,6 +187,8 @@ function storeFromSheet(store) {
     return {
         ...store,
         settings: { ...withoutSecrets(settings), ...(checks && typeof checks === 'object' ? { sessionChecks: checks } : {}) },
+        // A double-click alert lasts five minutes; the sheet does not say when it ends.
+        bosses: (store.bosses || []).map(boss => ({ ...boss, pre_spawned: false })),
         allEvents: (store.allEvents || store.events || []).map(event => ({
             ...event,
             event_time: sheetTime(event.event_time),

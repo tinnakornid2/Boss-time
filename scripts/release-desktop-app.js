@@ -68,44 +68,33 @@ async function main() {
     }
     console.log('GitHub authentication successful.');
 
-    // 4. Create or get release
+    // 4. Publish
     console.log(`\n[4/4] Publishing Release ${tagName} on GitHub...`);
-    let release = await getReleaseByTag(tagName, token);
     const releaseBody = `## Boss Tracker Windows Desktop ${tagName}
 
 ### ไฮไลท์การอัปเดตเวอร์ชันนี้:
-- 🇹🇭 **ชื่อบอสตามภาษา**: HUD แสดงชื่อบอสเป็นไทยหรืออังกฤษตามภาษาที่ตั้งไว้ สีของชื่อเหมือนเดิมทั้งสองภาษา
-- ✏️ **ชื่อไทยที่แอดมินแก้เอง** ขึ้นบน HUD ด้วย
+- 🎨 **สีชื่อบอส**: แอดมินเปลี่ยนสีกลับเป็นค่าเริ่มต้นแล้ว HUD เปลี่ยนตาม ไม่ค้างสีเก่า
+- ⌨️ **ปุ่มลัด**: ถ้าปุ่มที่เลือกมีโปรแกรมอื่นใช้อยู่ แอปจะใช้ปุ่มเดิมต่อ และแสดงปุ่มที่ใช้ได้จริง
+- 🔤 **ขนาดตัวอักษร** เริ่มที่ 11px ในเครื่องที่เพิ่งติดตั้ง
+- 🔄 **คำสั่งบังคับรีโหลดของแอดมิน** ใช้ได้กับ HUD แล้ว
+- 🚫 **ไม่แจ้งอัปเดตแอปผิด** เมื่อเว็บออกเวอร์ชันใหม่
+- 🗑️ **ถอนการติดตั้ง** ลบเฉพาะไฟล์ของแอป ไฟล์อื่นในโฟลเดอร์เดียวกันยังอยู่
 - 🔄 **อัปเดตอัตโนมัติ**: กดอัปเดตครั้งเดียว แอปดาวน์โหลด ติดตั้ง และเปิดใหม่ให้เอง
 - 🔐 **ตรวจสอบไฟล์อัปเดต (SHA-256)** ก่อนติดตั้งทุกครั้ง`;
 
-    if (!release) {
-        console.log(`Release ${tagName} not found. Creating new release...`);
-        release = await createRelease({
-            tag_name: tagName,
-            target_commitish: headCommit,
-            name: `Boss Tracker Windows Desktop ${tagName}`,
-            body: releaseBody,
-            draft: false,
-            prerelease: false,
-            make_latest: 'true'
-        }, token);
-        console.log(`Release created! ID: ${release.id}, URL: ${release.html_url}`);
-    } else {
-        console.log(`Release ${tagName} already exists (ID: ${release.id}). Updating body...`);
-    }
-
-    // Upload Setup.exe
-    console.log('\nUploading BossTracker-Setup.exe...');
-    await deleteAssetByName(release, 'BossTracker-Setup.exe', token);
-    const setupResult = await uploadAsset(release.id, setupPath, 'BossTracker-Setup.exe', setupStat.size, token);
-    console.log('BossTracker-Setup.exe uploaded! URL:', setupResult.browser_download_url);
-
-    // Upload Portable.zip
-    console.log('\nUploading BossTracker-Windows-Portable.zip...');
-    await deleteAssetByName(release, 'BossTracker-Windows-Portable.zip', token);
-    const zipResult = await uploadAsset(release.id, zipPath, 'BossTracker-Windows-Portable.zip', zipStat.size, token);
-    console.log('BossTracker-Windows-Portable.zip uploaded! URL:', zipResult.browser_download_url);
+    const release = await publishRelease({
+        tagName,
+        commit: headCommit,
+        body: releaseBody,
+        files: [
+            { name: 'BossTracker-Setup.exe', path: setupPath, size: setupStat.size },
+            { name: 'BossTracker-Windows-Portable.zip', path: zipPath, size: zipStat.size }
+        ]
+    }, {
+        api: (method, urlPath, body) => githubApi(method, urlPath, body, token),
+        upload: (releaseId, file) => uploadAsset(releaseId, file.path, file.name, file.size, token)
+    });
+    console.log('Release published! URL:', release.html_url);
 
     console.log('\n====================================================');
     console.log('       DESKTOP APP RELEASE COMPLETED SUCCESSFULLY!   ');
@@ -118,85 +107,30 @@ async function main() {
     console.log('\nNote: Vercel website deployment was NOT touched. All live web users unaffected.');
 }
 
-function getReleaseByTag(tag, token) {
-    return new Promise((resolve) => {
-        const req = https.request({
-            hostname: 'api.github.com',
-            path: `/repos/tinnakornid2/Boss-time/releases/tags/${encodeURIComponent(tag)}`,
-            method: 'GET',
-            headers: {
-                'User-Agent': 'NodeJS',
-                'Authorization': `Bearer ${token}`,
-                'Accept': 'application/vnd.github.v3+json'
-            }
-        }, (res) => {
-            let data = '';
-            res.on('data', chunk => data += chunk);
-            res.on('end', () => {
-                if (res.statusCode === 200) {
-                    try { resolve(JSON.parse(data)); } catch (_) { resolve(null); }
-                } else {
-                    resolve(null);
-                }
-            });
-        });
-        req.on('error', () => resolve(null));
-        req.end();
+async function githubApi(method, urlPath, body, token) {
+    const res = await fetch(`https://api.github.com/repos/tinnakornid2/Boss-time/releases${urlPath}`, {
+        method,
+        headers: { 'User-Agent': 'NodeJS', 'Authorization': `Bearer ${token}`, 'Accept': 'application/vnd.github.v3+json' },
+        body: body && JSON.stringify(body)
     });
+    if (!res.ok) throw new Error(`GitHub ${method} ${urlPath}: HTTP ${res.status} - ${await res.text()}`);
+    return res.status === 204 ? null : res.json();
 }
 
-function createRelease(payload, token) {
-    return new Promise((resolve, reject) => {
-        const bodyStr = JSON.stringify(payload);
-        const req = https.request({
-            hostname: 'api.github.com',
-            path: '/repos/tinnakornid2/Boss-time/releases',
-            method: 'POST',
-            headers: {
-                'User-Agent': 'NodeJS',
-                'Authorization': `Bearer ${token}`,
-                'Accept': 'application/vnd.github.v3+json',
-                'Content-Type': 'application/json',
-                'Content-Length': Buffer.byteLength(bodyStr)
-            }
-        }, (res) => {
-            let data = '';
-            res.on('data', chunk => data += chunk);
-            res.on('end', () => {
-                if (res.statusCode === 201) {
-                    try { resolve(JSON.parse(data)); } catch (e) { reject(e); }
-                } else {
-                    reject(new Error(`Failed to create release: HTTP ${res.statusCode} - ${data}`));
-                }
-            });
-        });
-        req.on('error', reject);
-        req.write(bodyStr);
-        req.end();
+// The release stays a draft until its files are up: the apps and the download links take the
+// newest published release, and one without files cannot be installed. A draft left by an upload
+// that failed is continued.
+async function publishRelease({ tagName, commit, body, files }, { api, upload }) {
+    const release = (await api('GET', '?per_page=30')).find(r => r.tag_name === tagName) || await api('POST', '', {
+        tag_name: tagName, target_commitish: commit, name: `Boss Tracker Windows Desktop ${tagName}`, body, draft: true
     });
-}
-
-async function deleteAssetByName(release, assetName, token) {
-    const existing = release.assets?.find(a => a.name === assetName);
-    if (!existing) return;
-    console.log(`Deleting existing asset ${assetName} (ID: ${existing.id})...`);
-    return new Promise((resolve, reject) => {
-        const req = https.request({
-            hostname: 'api.github.com',
-            path: `/repos/tinnakornid2/Boss-time/releases/assets/${existing.id}`,
-            method: 'DELETE',
-            headers: {
-                'User-Agent': 'NodeJS',
-                'Authorization': `Bearer ${token}`,
-                'Accept': 'application/vnd.github.v3+json'
-            }
-        }, (res) => {
-            if (res.statusCode === 204 || res.statusCode === 200) resolve();
-            else reject(new Error(`Failed to delete asset: HTTP ${res.statusCode}`));
-        });
-        req.on('error', reject);
-        req.end();
-    });
+    for (const file of files) {
+        const old = release.assets?.find(asset => asset.name === file.name);
+        if (old) await api('DELETE', `/assets/${old.id}`);
+        console.log(`Uploading ${file.name}...`);
+        await upload(release.id, file);
+    }
+    return api('PATCH', `/${release.id}`, { target_commitish: commit, body, draft: false, make_latest: 'true' });
 }
 
 function uploadAsset(releaseId, filePath, assetName, fileSize, token) {
@@ -253,4 +187,4 @@ if (require.main === module) {
     });
 }
 
-module.exports = { main };
+module.exports = { main, publishRelease };

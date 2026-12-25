@@ -75,19 +75,18 @@ test('a change the cloud did not take is reported as not saved, and the old valu
     });
 });
 
-test('housekeeping during an outage neither breaks a screen nor repeats its write', async () => {
+test('during an outage screens keep working, and an alert still ends without a write', async () => {
     const boss = await db.createBoss({ name: 'Blink', interval: 60 });
-    const cloud = fakeCloud(db.getStore());
-    cloud.up = false;
-    let writes = 0;
-    firebase.syncBossUpdates = async () => { writes++; return false; };
-    try {
+    await withServer(async (call) => {
+        fakeCloud(db.getStore()).up = false;
+        let writes = 0;
+        firebase.syncBossUpdates = async () => { writes++; return false; };
         Object.assign(db.getStore().bosses.find(b => b.id === boss.id), { pre_spawned: true, pre_spawn_expires_at: '2020-01-01T00:00:00.000Z' });
-        await db.expireBossAlerts();
-        await db.expireBossAlerts();
-        assert.equal(writes, 1);
-        assert.equal(db.getBoss(boss.id).pre_spawned, false);
-    } finally { Object.assign(firebase, original); }
+        const res = await call('GET', '/poll');
+        assert.equal(res.status, 200);
+        assert.equal((await res.json()).bosses.find(b => b.id === boss.id).pre_spawned, false);
+        assert.equal(writes, 0);
+    });
 });
 
 test('two Admins at once: neither loses an item, revives a deleted one or shares an ID', async () => {
@@ -242,4 +241,10 @@ test('started during an outage: the sheet copy is view-only for devices already 
         assert.equal(db.isBackupSnapshot(), false);
         assert.equal((await call('POST', '/events', { name: 'Yes', event_time: '10:00', occurs_on: ['monday'] }, as(cookies.admin))).status, 200);
     });
+});
+
+test('a double-click alert saved in the backup sheet does not flash through an outage', () => {
+    // The sheet has no end time for it, and on the backup nobody can switch it off.
+    const { bosses } = sheets._test.storeFromSheet({ bosses: [{ id: 1, name: 'Valefar', pre_spawned: true }], settings: {} });
+    assert.deepEqual(bosses, [{ id: 1, name: 'Valefar', pre_spawned: false }]);
 });

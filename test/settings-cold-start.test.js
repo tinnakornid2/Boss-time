@@ -3,6 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const firebase = require('../server/firebase');
 const db = require('../server/db');
 
@@ -43,11 +44,32 @@ test('local mode (no Firebase) still saves settings', async () => {
     assert.equal(settings.invasionLabel, 'L3-test');
 });
 
-test('Vercel cold start: writes are refused and login does not check bundled passwords', () => {
-    const server = fs.readFileSync(path.join(__dirname, '../server/server.js'), 'utf8');
-    assert.match(server, /if \(!db\.isCloudDataReady\(\) && isCloudWriteRequest\(req\)\) \{[\s\S]*?status\(503\)/);
-    assert.match(server, /const cloudNotReady = Boolean\(process\.env\.VERCEL\) && !db\.isCloudDataReady\(\);/);
-    assert.match(server, /const isAdminPass = !cloudNotReady && verifyPassword/);
-    assert.match(server, /const isMemberPass = !cloudNotReady && verifyPassword/);
-    assert.match(server, /const tempPasswords = cloudNotReady \? \[\] :/);
+test('Vercel cold start: writes are refused and login does not check bundled passwords', async () => {
+    const app = require('../server/server');
+    const saved = { ready: db.isCloudDataReady, ensure: db.ensureCloudDataReady, vercel: process.env.VERCEL, settings: { ...db.getSettings() } };
+    const bundled = crypto.createHash('sha256').update('bundled-password').digest('hex');
+    Object.assign(db.getSettings(), { adminPassword: null, adminPasswordHash: bundled, temporaryPasswords: [] });
+    const server = app.listen(0);
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const login = () => fetch(`${base}/login`, {
+        method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: 'admin', password: 'bundled-password' })
+    });
+    try {
+        process.env.VERCEL = '1';
+        db.isCloudDataReady = () => false;
+        db.ensureCloudDataReady = async () => false;
+        const refused = await login();
+        assert.doesNotMatch(refused.headers.get('set-cookie') || '', /boss_session=/);
+        assert.match(await refused.text(), /Server is starting/);
+        const write = await fetch(`${base}/bosses/1`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: '{"unset_kill_time":true}' });
+        assert.equal(write.status, 503);
+        db.isCloudDataReady = () => true;
+        assert.match((await login()).headers.get('set-cookie') || '', /boss_session=/, 'the same password works once the snapshot is loaded');
+    } finally {
+        server.close();
+        db.isCloudDataReady = saved.ready;
+        db.ensureCloudDataReady = saved.ensure;
+        if (saved.vercel === undefined) delete process.env.VERCEL; else process.env.VERCEL = saved.vercel;
+        Object.assign(db.getSettings(), saved.settings);
+    }
 });

@@ -16,14 +16,21 @@ let lastListenAt = 0;
 const LISTEN_RETRY_MS = 60 * 1000;
 
 // Without a connection the SDK keeps a write queued and its promise never settles, so the request
-// would hang until Vercel kills it. After this long the write counts as not confirmed.
+// would hang until Vercel kills it. After this long the write counts as not confirmed: it can still
+// arrive, so it is not the same as a refused one (see writeFailed).
 const WRITE_TIMEOUT_MS = 8000;
 function confirmed(promise, what = 'write') {
     let timer;
     const timeout = new Promise((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`Firebase ${what} timeout`)), WRITE_TIMEOUT_MS);
+        timer = setTimeout(() => reject(Object.assign(new Error(`Firebase ${what} timeout`), { noAnswer: true })), WRITE_TIMEOUT_MS);
     });
     return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+// The result of a write that failed: false = Firebase refused it, null = no answer in time.
+function writeFailed(operation, error) {
+    recordFirebaseError(operation, error);
+    return error.noAnswer ? null : false;
 }
 
 // The tracker listener. Firebase cancels it on a quota or permission error; ensureListening()
@@ -386,7 +393,7 @@ async function transactionTracker(edit) {
                 ...current,
                 ...changes,
                 meta: {
-                    ...(current.meta || {}),
+                    ...(changes.meta || current.meta || {}),
                     dataRevision: (Number(current.meta?.dataRevision) || 0) + 1,
                     updatedAt: Date.now()
                 }
@@ -395,43 +402,44 @@ async function transactionTracker(edit) {
         recordFirebaseSuccess();
         return { ok: true, root: result.committed ? result.snapshot.val() : null };
     } catch (e) {
-        recordFirebaseError('transactionTracker', e);
-        return { ok: false, root: null };
+        return { ok: writeFailed('transactionTracker', e), root: null };
     }
 }
 
-// Update only the changed array positions in one RTDB request.
+// The changed fields of one boss as separate paths. Writing the whole boss would also write this
+// instance's copy of its other fields, over what another instance may have saved a moment ago.
+function bossFieldPaths(index, changes) {
+    return Object.fromEntries(Object.entries(changes).map(([field, value]) => [`bosses/${index}/${field}`, value === undefined ? null : value]));
+}
+
+// Update only the changed fields of the changed array positions in one RTDB request.
 async function syncBossUpdates(changes, extra = {}) {
     if (!isReady()) return false;
     try {
         const payload = {};
-        for (const [index, boss] of Object.entries(changes || {})) {
-            payload[`bosses/${index}`] = boss;
-        }
+        for (const [index, fields] of Object.entries(changes || {})) Object.assign(payload, bossFieldPaths(index, fields));
         if (Object.keys(payload).length === 0) return true;
         await confirmed(dbRef.update(revisionUpdate({ ...payload, ...extra })));
         recordFirebaseSuccess();
         return true;
     } catch (e) {
-        recordFirebaseError('syncBossUpdates', e);
-        return false;
+        return writeFailed('syncBossUpdates', e);
     }
 }
 
-// One atomic RTDB write: update the changed boss and publish a tiny event.
-async function syncBossAndLiveEvent(bossIndex, bossData, liveEvent, recentLiveEvents) {
+// One atomic RTDB write: update the changed fields of one boss and publish a tiny event.
+async function syncBossAndLiveEvent(bossIndex, changes, liveEvent, recentLiveEvents) {
     if (!isReady()) return false;
     try {
         await confirmed(dbRef.update(revisionUpdate({
-            [`bosses/${bossIndex}`]: bossData,
+            ...bossFieldPaths(bossIndex, changes),
             liveEvent,
             recentLiveEvents
         })));
         recordFirebaseSuccess();
         return true;
     } catch (e) {
-        recordFirebaseError('syncBossAndLiveEvent', e);
-        return false;
+        return writeFailed('syncBossAndLiveEvent', e);
     }
 }
 
@@ -442,8 +450,7 @@ async function syncLiveEvent(liveEvent, recentLiveEvents) {
         recordFirebaseSuccess();
         return true;
     } catch (e) {
-        recordFirebaseError('syncLiveEvent', e);
-        return false;
+        return writeFailed('syncLiveEvent', e);
     }
 }
 
@@ -473,8 +480,7 @@ async function transactionBosses(transform) {
             revision: result.committed ? Number(result.snapshot.val()?.meta?.dataRevision) || 0 : 0
         };
     } catch (e) {
-        recordFirebaseError('transactionBosses', e);
-        return { committed: false, value: null };
+        return { committed: writeFailed('transactionBosses', e), value: null };
     }
 }
 
@@ -486,8 +492,7 @@ async function syncResetConfigs(configs) {
         recordFirebaseSuccess();
         return true;
     } catch (e) {
-        recordFirebaseError('syncResetConfigs', e);
-        return false;
+        return writeFailed('syncResetConfigs', e);
     }
 }
 
@@ -499,8 +504,7 @@ async function syncSettings(settings) {
         recordFirebaseSuccess();
         return true;
     } catch (e) {
-        recordFirebaseError('syncSettings', e);
-        return false;
+        return writeFailed('syncSettings', e);
     }
 }
 
@@ -525,8 +529,7 @@ async function syncSettingsUpdates(updates, extra = {}) {
         recordFirebaseSuccess();
         return true;
     } catch (e) {
-        recordFirebaseError('syncSettingsUpdates', e);
-        return false;
+        return writeFailed('syncSettingsUpdates', e);
     }
 }
 
@@ -538,8 +541,7 @@ async function syncSavedMaintenanceEndTime(time) {
         recordFirebaseSuccess();
         return true;
     } catch (e) {
-        recordFirebaseError('syncSavedMaintenanceEndTime', e);
-        return false;
+        return writeFailed('syncSavedMaintenanceEndTime', e);
     }
 }
 
@@ -551,8 +553,7 @@ async function syncKillHistory(killHistory) {
         recordFirebaseSuccess();
         return true;
     } catch (e) {
-        recordFirebaseError('syncKillHistory', e);
-        return false;
+        return writeFailed('syncKillHistory', e);
     }
 }
 
@@ -571,8 +572,7 @@ async function syncOutsideTracker(path, value) {
         recordFirebaseSuccess();
         return true;
     } catch (e) {
-        recordFirebaseError('syncOutsideTracker', e);
-        return false;
+        return writeFailed('syncOutsideTracker', e);
     }
 }
 
@@ -588,6 +588,22 @@ function watchOutsideTracker(path, onValue) {
     return () => ref.off('value', handler);
 }
 
+// Vercel stops an idle instance, and its timers with it: a gap in this beat means that it slept.
+let lastBeat = Date.now();
+let slept = false;
+function beat() {
+    const now = Date.now();
+    if (now - lastBeat > 5000) slept = true;
+    lastBeat = now;
+}
+setInterval(beat, 1000).unref();
+
+// True while this instance has not asked Firebase anything since it last slept.
+function hasSlept() {
+    beat();
+    return slept;
+}
+
 // One round trip to Firebase, reading a path that holds nothing. Vercel freezes an idle instance
 // and its cache misses every change made meanwhile. After the freeze the SDK first brings the
 // listener up to date and only then answers this read, so a true result means a current cache.
@@ -596,6 +612,7 @@ async function roundTrip() {
     ensureListening();
     try {
         await confirmed(dbRef.root.child('round_trip').once('value'), 'read');
+        slept = false;
         recordFirebaseSuccess();
         return true;
     } catch (e) {
@@ -640,6 +657,7 @@ module.exports = {
     transactionTracker,
     ensureListening,
     roundTrip,
+    hasSlept,
     syncResetConfigs,
     syncSettings,
     syncSettingsUpdates,

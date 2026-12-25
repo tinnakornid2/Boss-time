@@ -1,3 +1,4 @@
+require('./helpers/isolated-data');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -43,7 +44,6 @@ test('the desktop HUD ships the same list and shows it', () => {
     assert.equal(read('desktop-app/overlay/boss-names.js'), read('public/js/boss-names.js'));
     const html = read('desktop-app/overlay/index.html');
     assert.ok(html.indexOf('boss-names.js') > 0 && html.indexOf('boss-names.js') < html.indexOf('"overlay.js"'));
-    assert.match(read('desktop-app/overlay/overlay.js'), /\$\{isEventItem \|\| [^}]*BossTrackerNames\.display\(item, state\.lang\)\}/);
 });
 
 test('the dashboard bundle shows names through boss-names.js and saves the Thai field', () => {
@@ -133,9 +133,9 @@ test('the HUD row changes only the name with the language; the colour stays the 
                 { id: 2, name: 'Orfen', is_invasion: true, next_spawn: new Date(Date.now() + 600000).toISOString() }
             ], events: [], serverOffset: 0, focusMode: false, lang, showLocation: false, timeZoneOffset: 7,
             settings: { hideInvasionBosses: false, invasionLabel: 'K1', invasionColor: '#ef4444' } },
-            dom: { bossListContainer: { innerHTML: '' } }, t: k => k, cacheBossColor() {}, getCachedBossColor: () => null
+            dom: { bossListContainer: { innerHTML: '' } }, t: k => k
         };
-        vm.runInNewContext(['hudAlertActive', 'getEffectiveColor', 'riftPhaseLabel', 'formatCountdown', 'formatSpawnClockTime', 'renderBossList'].map(extract).join('\n') + '\nrenderBossList();', ctx);
+        vm.runInNewContext(['escapeText', 'hudAlertActive', 'getEffectiveColor', 'riftPhaseLabel', 'formatCountdown', 'formatSpawnClockTime', 'renderBossList'].map(extract).join('\n') + '\nrenderBossList();', ctx);
         return ctx.dom.bossListContainer.innerHTML;
     };
     const en = render('en');

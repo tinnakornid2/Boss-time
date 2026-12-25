@@ -924,6 +924,7 @@ ipcMain.handle('set-hud-hotkey', (_, { type, hotkey }) => {
             return { ok: true, hotkey };
         }
     } catch (err) {
+        applyHotkeys(); // Electron cannot read this key, and the old one was already taken away.
         return { ok: false, error: err.message };
     }
     return { ok: false, error: 'Unknown hotkey type' };

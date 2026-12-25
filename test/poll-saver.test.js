@@ -1,3 +1,4 @@
+require('./helpers/isolated-data');
 const test = require('node:test');
 const assert = require('node:assert');
 const { createPollSaver } = require('../public/js/poll-saver.js');

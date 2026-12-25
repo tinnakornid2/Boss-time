@@ -29,7 +29,7 @@ function page({ visibility = 'visible', offset = 0, muted = false } = {}) {
         setTimeout() {},
         state: { bosses: new Map(), events: new Map(), seenEventIds: new Set(), serverOffset: offset, riftOpenedUntil: new Map(), alerted: new Set() },
         RIFT_OPENED_FLASH_MS: 300000,
-        getCachedBossColor: () => null, cacheBossColor() {}, reconcileBossRows() {}, isInvasionHidden: () => false,
+        reconcileBossRows() {}, isInvasionHidden: () => false,
         isMuted: () => false, setting: () => muted, sharedSoundKey: () => null, preSpawnSoundKey: () => 'ultraman',
         soundPath: () => '/ultraman.mp3', getItemAlertDisplay: (b) => ({ plainName: b.name }), t: (k) => k,
         playSound: (p) => log.sounds.push(p), showNotice: (n) => log.notices.push(n),
@@ -66,8 +66,10 @@ test('double-click alerts use the server clock: a wrong device clock loses nothi
     const p = page({ offset: 10 * 60000 });
     p.consumeLiveEvent(event('new', serverNow), false);
     assert.equal(p.log.sounds.length, 1);
-    p.consumeLiveEvent(event('old', serverNow - 60000), false);
-    assert.equal(p.log.sounds.length, 1);
+    p.consumeLiveEvent(event('a minute old', serverNow - 60000), false);
+    assert.equal(p.log.sounds.length, 2, 'a background tab gets its turn only once a minute');
+    p.consumeLiveEvent(event('old', serverNow - 90000), false);
+    assert.equal(p.log.sounds.length, 2);
 });
 
 test('announcement in a background tab: one sound, for its own server only, never on a visible or muted page', () => {

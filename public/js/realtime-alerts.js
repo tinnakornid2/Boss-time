@@ -176,6 +176,7 @@
             spawn_soon_notice: '🔔 Spawn Soon — {name} will spawn in {min} min',
             spawned_notice: '🔥 Spawned — {name} has spawned!',
             offline_notice: '⚠️ Offline — Connection lost',
+            new_version_notice: '🔄 New version ({version}). Reloading this page...',
             lang_switched: '🌐 Language changed to English',
             tooltip_kill_now: 'Kill Now (2 Clicks)',
             tooltip_confirm_kill: 'Confirm Kill Now',
@@ -301,8 +302,7 @@
             download_feat_light: 'Easy install: desktop shortcut, Start Menu entry, and in-app auto-update',
             download_modal_cta: '📥 Install on Windows (Setup .exe)',
             download_modal_portable: '📦 Portable (.zip)',
-            download_modal_close: 'Close',
-            download_app_update_tooltip: '✨ New update available: v{version} (Click to download)'
+            download_modal_close: 'Close'
         },
         th: {
             lang_code: 'TH',
@@ -332,6 +332,7 @@
             spawn_soon_notice: '🔔 บอสใกล้เกิด — {name} จะเกิดใน {min} นาที',
             spawned_notice: '🔥 บอสเกิดแล้ว — {name} เกิดแล้ว!',
             offline_notice: '⚠️ ออฟไลน์ — การเชื่อมต่อขาดหาย',
+            new_version_notice: '🔄 พบเวอร์ชันใหม่ ({version}) กำลังอัปเดตอัตโนมัติ...',
             lang_switched: '🌐 เปลี่ยนภาษาเป็น ภาษาไทย เรียบร้อย',
             tooltip_kill_now: 'บันทึกเวลาตายตอนนี้ (คลิก 2 ครั้ง)',
             tooltip_confirm_kill: 'คลิกครั้งที่ 2 เพื่อยืนยันเวลาตาย',
@@ -450,8 +451,7 @@
             download_feat_light: 'ติดตั้งง่าย: มีไอคอนบนหน้าจอและเมนู Start พร้อมอัปเดตอัตโนมัติในแอป',
             download_modal_cta: '📥 ติดตั้งลงวินโดวส์ (Setup .exe มีไอคอนหน้าจอ)',
             download_modal_portable: '📦 โหมดพกพา (.zip)',
-            download_modal_close: 'ปิดหน้าต่าง',
-            download_app_update_tooltip: '✨ มีอัปเดตใหม่เวอร์ชัน v{version} (คลิกเพื่อดาวน์โหลด)'
+            download_modal_close: 'ปิดหน้าต่าง'
         }
     };
 
@@ -467,6 +467,7 @@
         document.documentElement.lang = lang === 'th' ? 'th-TH' : 'en-GB';
         updateLanguageButton();
         updateTimezoneButton();
+        updateDownloadAppButton();
         updateStatus();
         if (typeof window.updateFbBadge === 'function') window.updateFbBadge();
         if (window.attachAdminSettingsToReactDialog && document.querySelector('[role="dialog"]')) {
@@ -878,6 +879,7 @@ function ensureDownloadAppButton() {
         button.id = 'header-download-app-control';
         button.type = 'button';
         button.className = 'compact-system-control no-drag';
+        button.innerHTML = '<span aria-hidden="true" style="color:#60a5fa;">💻</span><span class="system-badge-label" style="font-weight:700; color:#93c5fd;">App</span>';
         button.addEventListener('click', () => {
             openDownloadAppModal();
         });
@@ -888,30 +890,12 @@ function ensureDownloadAppButton() {
     function updateDownloadAppButton() {
         const button = document.getElementById('header-download-app-control');
         if (!button) return;
-        const currentVer = state.appVersion || '1.3.50';
-        const dismissedVer = localStorage.getItem('bossTracker.dismissedAppUpdate');
-        const hasUpdate = Boolean(state.appVersion && dismissedVer !== state.appVersion);
-
-        if (hasUpdate) {
-            button.innerHTML = `<span aria-hidden="true" style="color:#60a5fa;position:relative;display:inline-flex;align-items:center;">💻<span class="update-badge-dot" style="position:absolute;top:-4px;right:-5px;width:7px;height:7px;background:#ef4444;border-radius:50%;box-shadow:0 0 6px #ef4444;animation:pulse 1.5s infinite;"></span></span><span class="system-badge-label" style="font-weight:700; color:#93c5fd;">App</span>`;
-            const titleText = t('download_app_update_tooltip', { version: currentVer });
-            button.setAttribute('data-unified-tooltip', titleText);
-            button.setAttribute('aria-label', titleText);
-        } else {
-            button.innerHTML = '<span aria-hidden="true" style="color:#60a5fa;">💻</span><span class="system-badge-label" style="font-weight:700; color:#93c5fd;">App</span>';
-            const titleText = t('download_app_tooltip');
-            button.setAttribute('data-unified-tooltip', titleText);
-            button.setAttribute('aria-label', titleText);
-        }
-        button.removeAttribute('title');
+        const titleText = t('download_app_tooltip');
+        button.setAttribute('data-unified-tooltip', titleText);
+        button.setAttribute('aria-label', titleText);
     }
 
     function openDownloadAppModal() {
-        const currentVer = state.appVersion || '1.3.50';
-        try {
-            localStorage.setItem('bossTracker.dismissedAppUpdate', currentVer);
-        } catch (_) {}
-        updateDownloadAppButton();
         const existing = document.getElementById('download-app-modal-overlay');
         if (existing) {
             existing.remove();
@@ -1001,8 +985,9 @@ function ensureDownloadAppButton() {
         const browserOffset = -new Date().getTimezoneOffset() / 60;
         const deltaMinutes = Math.round((selectedTimezoneOffset() - browserOffset) * 60);
         for (const element of document.querySelectorAll('span, time, td, p, div')) {
-            // The boss report renders its times in the selected timezone already.
-            if (element.childElementCount || element.closest('#compact-system-controls, [role="tooltip"], #boss-report-overlay')) continue;
+            // The boss report renders its times in the selected timezone already, and a time somebody
+            // typed in an announcement stays as typed.
+            if (element.childElementCount || element.closest('#compact-system-controls, [role="tooltip"], [data-typed], #boss-report-overlay')) continue;
             const current = element.textContent || '';
             if (!/\b(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?\b/.test(current)) continue;
             const previousRendered = element.dataset.timezoneRenderedText;
@@ -1263,6 +1248,11 @@ function ensureDownloadAppButton() {
         };
     }
 
+    // Text that people typed, inside HTML.
+    function escapeText(value) {
+        return String(value).replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
+    }
+
     function showNotice(message, urgent, targetId = null, alertType = null, options = null) {
         if (!window.electronAPI && (!document.hasFocus() || document.hidden) && 'Notification' in window && Notification.permission === 'granted') {
             try {
@@ -1309,9 +1299,9 @@ function ensureDownloadAppButton() {
         if (options && (customColor || isInvasion || true)) {
             const fontColor = customColor || (isInvasion ? invColor : '#ffffff');
             const shadow = (fontColor && fontColor !== '#ffffff' && fontColor !== '#f4f4f5') ? `text-shadow:0 0 8px ${fontColor}80;` : '';
-            const tag = options.prefixTag || '';
-            const loc = options.location ? ` ${options.location}` : '';
-            const rawName = options.rawName || '';
+            const tag = escapeText(options.prefixTag || '');
+            const loc = options.location ? ` ${escapeText(options.location)}` : '';
+            const rawName = escapeText(options.rawName || '');
 
             const isThai = getLanguage() === 'th' || message.includes('เกิด') || message.includes('นาที');
             // The admin double-click alert is urgent (red) but is not a spawn: check it first.
@@ -1406,25 +1396,6 @@ function ensureDownloadAppButton() {
         });
     }
 
-    function cacheBossColor(id, color) {
-        if (!id) return;
-        const numId = Number(id);
-        const clean = color && String(color).trim();
-        if (clean && clean !== '#ffffff') {
-            try { localStorage.setItem(`boss_color_${numId}`, clean); } catch (_) {}
-        }
-    }
-
-    function getCachedBossColor(id) {
-        if (!id) return null;
-        const numId = Number(id);
-        try {
-            const stored = localStorage.getItem(`boss_color_${numId}`);
-            if (stored && stored !== '#ffffff') return stored;
-        } catch (_) {}
-        return null;
-    }
-
     function getEffectiveBossColor(boss) {
         if (!boss) return '';
         // The shared Invasion colour is authoritative for every Invasion boss.
@@ -1443,16 +1414,9 @@ function ensureDownloadAppButton() {
             }
             return '#facc15';
         }
-        if (boss.color && String(boss.color).trim() && String(boss.color).trim() !== '#ffffff') {
-            const c = String(boss.color).trim();
-            if (typeof cacheBossColor === 'function') cacheBossColor(boss.id, c);
-            return c;
-        }
-        if (typeof getCachedBossColor === 'function') {
-            const cached = getCachedBossColor(boss.id);
-            if (cached) return cached;
-        }
-        return '';
+        // The saved colour is final: no colour means the default one.
+        const color = String(boss.color || '').trim();
+        return color === '#ffffff' ? '' : color;
     }
 
     function syncBossColorStyles() {
@@ -1543,7 +1507,11 @@ function ensureDownloadAppButton() {
                     td.setAttribute('data-event-custom-color', color);
                     const spans = td.querySelectorAll('span');
                     for (const sp of spans) {
-                        const spText = (sp.textContent || '').trim();
+                        // The page draws the name as a gradient behind transparent letters.
+                        if (sp.classList.contains('text-transparent')) {
+                            sp.style.setProperty('color', color, 'important');
+                            sp.style.setProperty('background-image', 'none', 'important');
+                        }
                         if (color !== '#ffffff' && color !== '#f4f4f5') {
                             sp.style.setProperty('text-shadow', `0 0 10px ${color}80`, 'important');
                         } else {
@@ -1556,6 +1524,7 @@ function ensureDownloadAppButton() {
                     const spans = td.querySelectorAll('span');
                     for (const sp of spans) {
                         sp.style.removeProperty('color');
+                        sp.style.removeProperty('background-image');
                         sp.style.removeProperty('text-shadow');
                     }
                 }
@@ -1618,18 +1587,9 @@ function ensureDownloadAppButton() {
             const incomingTime = Date.parse(event.boss.updated_at || '');
             const currentTime = Date.parse(current?.updated_at || '');
             if (!current || (Number.isFinite(incomingTime) && (!Number.isFinite(currentTime) || incomingTime > currentTime))) {
-                const incomingColor = (event.boss.color && String(event.boss.color).trim() && String(event.boss.color).trim() !== '#ffffff')
-                    ? String(event.boss.color).trim()
-                    : (current?.color || (typeof getCachedBossColor === 'function' ? getCachedBossColor(id) : null) || null);
-                if (incomingColor && typeof cacheBossColor === 'function') cacheBossColor(id, incomingColor);
                 // Live events carry the stored boss; a rift is projected like /poll does.
                 const rifts = typeof window !== 'undefined' ? window.RiftSchedule : null;
-                const liveBoss = rifts ? rifts.projectRift(event.boss, Date.now() + state.serverOffset) : event.boss;
-                const incomingBoss = {
-                    ...liveBoss,
-                    color: incomingColor
-                };
-                state.bosses.set(id, incomingBoss);
+                state.bosses.set(id, rifts ? rifts.projectRift(event.boss, Date.now() + state.serverOffset) : event.boss);
             }
         }
         if (!fromFullSnapshot && !alreadySeen && event.event) {
@@ -1638,18 +1598,13 @@ function ensureDownloadAppButton() {
             const incomingTime = Date.parse(event.event.updated_at || '');
             const currentTime = Date.parse(current?.updated_at || '');
             if (!current || (Number.isFinite(incomingTime) && (!Number.isFinite(currentTime) || incomingTime > currentTime))) {
-                const incomingEvent = {
-                    ...event.event,
-                    color: (event.event.color !== undefined)
-                        ? event.event.color
-                        : (current?.color || null)
-                };
-                state.events.set(id, incomingEvent);
+                state.events.set(id, event.event);
             }
         }
         if (alreadySeen) return;
         // Server clock, like every other timer here: a device clock that is wrong must not drop alerts.
-        const fresh = Math.abs(Date.now() + state.serverOffset - Number(event.createdAt || 0)) < 45000;
+        // Over a minute, because browsers run the timers of a background tab only once a minute.
+        const fresh = Math.abs(Date.now() + state.serverOffset - Number(event.createdAt || 0)) < 75000;
         state.lastEventId = event.id;
         state.seenEventIds.add(event.id);
         if (state.seenEventIds.size > 100) state.seenEventIds.delete(state.seenEventIds.values().next().value);
@@ -1753,7 +1708,7 @@ function ensureDownloadAppButton() {
                 pollSaver?.invalidate();
                 const response = await window.fetch('/poll');
                 const data = response.ok ? await response.json() : null;
-                done = (data?.recentLiveEvents || []).some(event => event.id === eventId);
+                done = eventId ? (data?.recentLiveEvents || []).some(event => event.id === eventId) : Boolean(data);
             } catch (_) {}
             if (!done && retry) refreshHiddenPage(eventId, false);
         }, (retry ? 1000 : 5000) + Math.random() * 2000);
@@ -1777,83 +1732,27 @@ function ensureDownloadAppButton() {
 
         // Auto-update check: detect when a new version is deployed or force reload is triggered
         if (data.appVersion) {
-            state.appVersion = data.appVersion;
-            updateDownloadAppButton();
             const currentVer = sessionStorage.getItem('bossTracker.appVersion');
             if (!currentVer) {
                 sessionStorage.setItem('bossTracker.appVersion', data.appVersion);
             } else if (currentVer !== data.appVersion) {
                 sessionStorage.setItem('bossTracker.appVersion', data.appVersion);
-                showNotice('🔄 พบเวอร์ชันใหม่ (' + data.appVersion + ') กำลังอัปเดตอัตโนมัติ...', true);
+                showNotice(t('new_version_notice', { version: data.appVersion }), true);
                 setTimeout(() => window.location.reload(true), 1200);
                 return;
             }
         }
-        if (data.forceReloadAt) {
-            const currentForce = sessionStorage.getItem('bossTracker.forceReloadAt');
-            if (!currentForce) {
-                sessionStorage.setItem('bossTracker.forceReloadAt', data.forceReloadAt);
-            } else if (currentForce !== data.forceReloadAt) {
-                sessionStorage.setItem('bossTracker.forceReloadAt', data.forceReloadAt);
-                window.location.reload(true);
-                return;
-            }
+        // Admin's "force reload" (kept in the cloud, so every server gives the same order): a page
+        // opened before the order reloads once.
+        if (Date.parse(data.forceReloadAt || '') > state.openedAt && sessionStorage.getItem('bossTracker.forceReloadAt') !== data.forceReloadAt) {
+            sessionStorage.setItem('bossTracker.forceReloadAt', data.forceReloadAt);
+            window.location.reload();
+            return;
         }
         forgetMissing(state.bosses, data.bosses, 'boss');
         forgetMissing(state.events, data.events, 'event');
-        for (const boss of data.bosses || []) {
-            const id = Number(boss.id);
-            const current = state.bosses.get(id);
-            const resolvedColor = (boss.color && String(boss.color).trim() && String(boss.color).trim() !== '#ffffff')
-                ? String(boss.color).trim()
-                : (current?.color || (typeof getCachedBossColor === 'function' ? getCachedBossColor(id) : null) || null);
-            if (resolvedColor && typeof cacheBossColor === 'function') cacheBossColor(id, resolvedColor);
-            const cleanBoss = {
-                ...boss,
-                color: resolvedColor
-            };
-            state.bosses.set(id, cleanBoss);
-            const pendingKey = `pending_new_boss_color_${(boss.name || '').toLowerCase()}`;
-            const pendingColor = sessionStorage.getItem(pendingKey);
-            if (pendingColor !== null) {
-                sessionStorage.removeItem(pendingKey);
-                if (pendingColor && cleanBoss.color !== pendingColor) {
-                    cleanBoss.color = pendingColor;
-                    fetch(`/bosses/${boss.id}/color`, {
-                        method: 'PUT',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ color: pendingColor })
-                    }).catch(() => {});
-                }
-            }
-        }
-        // A color picked in Settings → Events "Add New Event" is saved once the new event appears.
-        if (state.isAdmin) {
-            for (const event of data.allEvents || data.events || []) {
-                const pendingKey = 'pending_new_event_color_' + (event.name || '').toLowerCase();
-                const pendingColor = sessionStorage.getItem(pendingKey);
-                if (pendingColor === null) continue;
-                sessionStorage.removeItem(pendingKey);
-                if (pendingColor && event.color !== pendingColor) {
-                    fetch('/events/' + event.id + '/color', {
-                        method: 'PUT',
-                        headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-                        body: JSON.stringify({ color: pendingColor })
-                    }).catch(() => {});
-                }
-            }
-        }
-        for (const event of data.events || []) {
-            const id = Number(event.id);
-            const current = state.events.get(id);
-            const cleanEvent = {
-                ...event,
-                color: (event.color !== undefined)
-                    ? event.color
-                    : (current?.color || null)
-            };
-            state.events.set(id, cleanEvent);
-        }
+        for (const boss of data.bosses || []) state.bosses.set(Number(boss.id), { ...boss });
+        for (const event of data.events || []) state.events.set(Number(event.id), { ...event });
         if (data.hideInvasionBosses !== undefined) {
             if (!state.settings) state.settings = {};
             state.settings.hideInvasionBosses = Boolean(data.hideInvasionBosses);
@@ -1978,18 +1877,38 @@ function ensureDownloadAppButton() {
         return response;
     };
 
+    // The live line to Firebase brings Admin's alerts to a tab in the background, which does not poll.
+    // A broken line is opened again: soon at first, then less often, and at once when the network is
+    // back or the page goes to the background. Until then the server is asked twice a minute.
+    const LINE_RETRY_MS = [5000, 15000, 60000, 300000];
+    const LINE_FALLBACK_MS = 30000;
+    let liveLine = null;
+    let lineTries = 0;
+    let lineRetry = null;
+    let lineFallback = null;
+
     function connectStream() {
-        if (!window.EventSource) return;
-        const source = new EventSource(LIVE_URL);
+        clearTimeout(lineRetry);
+        liveLine?.close();
+        const source = liveLine = new EventSource(LIVE_URL);
+        const reopened = state.streamFailed;
         let first = true;
+        let openedAt = 0;
+        const opened = () => {
+            if (!openedAt && reopened) refreshHiddenPage(); // what was missed meanwhile
+            openedAt = openedAt || Date.now();
+            clearInterval(lineFallback);
+            state.streamConnected = true;
+            state.streamFailed = false;
+            updateStatus();
+        };
         source.addEventListener('put', (message) => {
             try {
                 const packet = JSON.parse(message.data);
                 if (packet.data) pollSaver?.invalidate();
-                consumeLiveEvent(packet.data, first);
+                consumeLiveEvent(packet.data, first && !reopened);
                 first = false;
-                state.streamConnected = true;
-                updateStatus();
+                opened();
             } catch (_) {}
         });
         source.addEventListener('patch', (message) => {
@@ -1999,17 +1918,22 @@ function ensureDownloadAppButton() {
                 consumeLiveEvent(packet.data, false);
             } catch (_) {}
         });
-        source.onopen = () => { state.streamConnected = true; updateStatus(); };
+        source.onopen = opened;
         source.onerror = () => {
+            source.close();
+            // A line that held for a minute was a good one: begin with the short wait again.
+            if (openedAt && Date.now() - openedAt > 60000) lineTries = 0;
+            lineRetry = setTimeout(connectStream, LINE_RETRY_MS[Math.min(lineTries++, LINE_RETRY_MS.length - 1)]);
             state.streamConnected = false;
             state.streamFailed = true;
-            source.close();
+            clearInterval(lineFallback);
+            lineFallback = setInterval(pollLiveEventFallback, LINE_FALLBACK_MS);
             updateStatus();
         };
     }
 
     async function pollLiveEventFallback() {
-        if (!state.streamFailed || document.visibilityState === 'visible') return;
+        if (document.visibilityState === 'visible') return;
         try {
             const response = await nativeFetch('/live-event', { cache: 'no-store' });
             if (!response.ok) return;
@@ -2022,6 +1946,19 @@ function ensureDownloadAppButton() {
         } catch (_) {}
     }
 
+    function startLiveLine() {
+        if (!window.EventSource) return;
+        const retryNow = () => {
+            if (!state.streamFailed) return;
+            lineTries = 0;
+            connectStream();
+        };
+        window.addEventListener('online', retryNow);
+        document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') retryNow(); });
+        connectStream();
+    }
+    // End of the live line
+
     function readInitialData() {
         const root = document.getElementById('app');
         if (!root) return;
@@ -2031,7 +1968,8 @@ function ensureDownloadAppButton() {
             if (page.props && page.props.sharedSounds !== undefined) state.sharedSounds = page.props.sharedSounds;
             state.highestDataRevision = Number(page.props?.dataRevision) || 0;
             if (Number.isFinite(Number(page.props?.serverTime))) {
-                state.serverOffset = Number(page.props.serverTime) - Date.now();
+                state.openedAt = Number(page.props.serverTime);
+                state.serverOffset = state.openedAt - Date.now();
             }
             if (!state.settings) state.settings = {};
             if (page.props?.hideInvasionBosses !== undefined) {
@@ -2047,16 +1985,7 @@ function ensureDownloadAppButton() {
                     localStorage.setItem('dashboard.invasionColor', state.settings.invasionColor);
                 } catch (_) {}
             }
-            for (const boss of page.props?.bosses || []) {
-                const id = Number(boss.id);
-                if (boss.color && String(boss.color).trim() && String(boss.color).trim() !== '#ffffff') {
-                    if (typeof cacheBossColor === 'function') cacheBossColor(id, String(boss.color).trim());
-                } else if (typeof getCachedBossColor === 'function') {
-                    const cached = getCachedBossColor(id);
-                    if (cached) boss.color = cached;
-                }
-                state.bosses.set(id, boss);
-            }
+            for (const boss of page.props?.bosses || []) state.bosses.set(Number(boss.id), boss);
             for (const event of page.props?.events || []) state.events.set(Number(event.id), event);
         } catch (_) {}
     }
@@ -2514,18 +2443,8 @@ function ensureDownloadAppButton() {
         if (!form) return;
 
         const isEdit = Boolean(editNameInput);
-        const bossName = nameInput.value.trim();
-        const formBossId = form.getAttribute('data-boss-id');
-        const isInv = form.querySelector('#shared-edit-inv')?.checked;
-        const currentBoss = isEdit
-            ? ((formBossId && state.bosses.get(Number(formBossId))) ||
-               Array.from(state.bosses.values()).find(b =>
-                   b.name.toLowerCase() === bossName.toLowerCase() &&
-                   (isInv === undefined || Boolean(b.is_invasion) === Boolean(isInv))
-               ) || null)
-            : null;
-
-        const bossKeyId = currentBoss?.id ? String(currentBoss.id) : (bossName || 'new');
+        const currentBoss = isEdit ? state.bosses.get(Number(form.getAttribute('data-boss-id'))) || null : null;
+        const bossKeyId = currentBoss ? String(currentBoss.id) : 'new';
         let picker = form.querySelector('#custom-boss-color-picker-container');
         if (picker) {
             if (picker.getAttribute('data-for-boss-id') !== bossKeyId) {
@@ -2559,7 +2478,7 @@ function ensureDownloadAppButton() {
                 </label>
                 <div style="font-size:11px;color:rgba(255,255,255,0.55);display:flex;align-items:center;gap:5px;">
                     <span>${previewText}</span>
-                    <span id="custom-boss-color-preview" style="display:inline-block;font-size:12px;font-weight:700;padding:2px 8px;border-radius:4px;background:rgba(0,0,0,0.5);border:1px solid rgba(255,255,255,0.15);transition:all 0.15s ease;color:${activeColor || '#ffffff'};${activeColor ? `text-shadow:0 0 10px ${activeColor}99;` : ''}">${nameInput.value || (isTh ? 'ชื่อบอส' : 'Boss Name')}</span>
+                    <span id="custom-boss-color-preview" style="display:inline-block;font-size:12px;font-weight:700;padding:2px 8px;border-radius:4px;background:rgba(0,0,0,0.5);border:1px solid rgba(255,255,255,0.15);transition:all 0.15s ease;color:${activeColor || '#ffffff'};${activeColor ? `text-shadow:0 0 10px ${activeColor}99;` : ''}">${escapeText(nameInput.value || (isTh ? 'ชื่อบอส' : 'Boss Name'))}</span>
                 </div>
             </div>
             <div id="custom-boss-swatches-row" style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">
@@ -2671,49 +2590,13 @@ function ensureDownloadAppButton() {
             form.appendChild(picker);
         }
 
-        const triggerSaveColor = async () => {
-            const finalColor = hiddenVal.value ? hiddenVal.value.trim() : null;
-            if (isEdit) {
-                const targetName = nameInput.value.trim();
-                const formBossId = form.getAttribute('data-boss-id');
-                const isInv = form.querySelector('#shared-edit-inv')?.checked;
-                const targetBoss = (formBossId && state.bosses.get(Number(formBossId))) ||
-                    Array.from(state.bosses.values()).find(b =>
-                        b.name.toLowerCase() === targetName.toLowerCase() &&
-                        (isInv === undefined || Boolean(b.is_invasion) === Boolean(isInv))
-                    ) || currentBoss;
-                if (targetBoss && targetBoss.id) {
-                    targetBoss.color = finalColor;
-                    if (finalColor && typeof cacheBossColor === 'function') cacheBossColor(targetBoss.id, finalColor);
-                    else {
-                        try { localStorage.removeItem(`boss_color_${targetBoss.id}`); } catch (_) {}
-                    }
-                    reconcileBossRows();
-                    try {
-                        await fetch(`/bosses/${targetBoss.id}/color`, {
-                            method: 'PUT',
-                            headers: {
-                                'Content-Type': 'application/json',
-                                'Accept': 'application/json'
-                            },
-                            body: JSON.stringify({ color: finalColor })
-                        });
-                    } catch (err) {
-                        console.error('Failed to update boss color:', err);
-                    }
-                }
-            } else {
-                const newName = nameInput.value.trim();
-                if (newName) {
-                    sessionStorage.setItem(`pending_new_boss_color_${newName.toLowerCase()}`, finalColor || '');
-                }
-            }
-        };
-
-        if (submitBtn) {
-            submitBtn.addEventListener('click', triggerSaveColor, { capture: true });
-        }
-        form.addEventListener('submit', triggerSaveColor, { capture: true });
+        // The React form sends the picked colour itself (#custom-boss-selected-color-val).
+        form.addEventListener('submit', () => {
+            const boss = isEdit && state.bosses.get(currentBoss?.id);
+            if (!boss) return;
+            boss.color = hiddenVal.value || null;
+            reconcileBossRows();
+        }, { capture: true });
     }
 
     // Sound names for the Admin pickers (rift dialog and shared sounds in rift-panel.js); the same
@@ -2727,25 +2610,12 @@ function ensureDownloadAppButton() {
     window.BossTrackerAlertSounds = { keys: ALERT_BEFORE_SOUNDS.slice(), sharedKeys: SHARED_SOUND_KEYS.slice(), labels: ALERT_SOUND_LABELS, preview: (key) => playSound(soundPath(key, '/alert.mp3')) };
 
     function attachEventColorPickerToDialog() {
-        const dialog = document.querySelector('[role="dialog"]');
-        if (!dialog) return;
+        const form = document.querySelector('form[data-event-id]');
+        const nameInput = form?.querySelector('input[type="text"]');
+        const currentEvent = form && state.events.get(Number(form.dataset.eventId));
+        if (!nameInput || !currentEvent) return;
 
-        const dialogTitle = dialog.querySelector('h2, [data-slot="dialog-title"]')?.textContent || '';
-        const isEventDialog = dialogTitle.includes('Edit Event') || dialogTitle.includes('Event Series') || dialogTitle.includes('Occurrence') || dialogTitle.includes('กิจกรรม');
-        if (!isEventDialog) return;
-
-        const form = dialog.querySelector('form');
-        if (!form) return;
-
-        const nameInput = form.querySelector('input[type="text"]');
-        if (!nameInput) return;
-
-        const eventName = nameInput.value.trim();
-        const currentEvent = Array.from(state.events.values()).find(e =>
-            (e.name || '').toLowerCase() === eventName.toLowerCase()
-        ) || null;
-
-        const eventKeyId = currentEvent?.id ? String(currentEvent.id) : (eventName || 'event_edit');
+        const eventKeyId = String(currentEvent.id);
         let picker = form.querySelector('#custom-event-color-picker-container');
         if (picker) {
             if (picker.getAttribute('data-for-event-id') !== eventKeyId) {
@@ -2779,7 +2649,7 @@ function ensureDownloadAppButton() {
                 </label>
                 <div style="font-size:11px;color:rgba(255,255,255,0.55);display:flex;align-items:center;gap:5px;">
                     <span>${previewText}</span>
-                    <span id="custom-event-color-preview" style="display:inline-block;font-size:12px;font-weight:700;padding:2px 8px;border-radius:4px;background:rgba(0,0,0,0.5);border:1px solid rgba(255,255,255,0.15);transition:all 0.15s ease;color:${activeColor || '#38bdf8'};${activeColor ? `text-shadow:0 0 10px ${activeColor}99;` : ''}">${nameInput.value || (isTh ? 'ชื่อกิจกรรม' : 'Event Name')}</span>
+                    <span id="custom-event-color-preview" style="display:inline-block;font-size:12px;font-weight:700;padding:2px 8px;border-radius:4px;background:rgba(0,0,0,0.5);border:1px solid rgba(255,255,255,0.15);transition:all 0.15s ease;color:${activeColor || '#38bdf8'};${activeColor ? `text-shadow:0 0 10px ${activeColor}99;` : ''}">${escapeText(nameInput.value || (isTh ? 'ชื่อกิจกรรม' : 'Event Name'))}</span>
                 </div>
             </div>
             <div id="custom-event-swatches-row" style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;">
@@ -2891,36 +2761,19 @@ function ensureDownloadAppButton() {
             form.appendChild(picker);
         }
 
-        const triggerSaveColor = async () => {
-            const finalColor = hiddenVal.value ? hiddenVal.value.trim() : null;
-            if (currentEvent && currentEvent.id) {
-                currentEvent.color = finalColor;
-                reconcileEventRows();
-                try {
-                    await fetch(`/events/${currentEvent.id}/color`, {
-                        method: 'PUT',
-                        headers: {
-                            'Content-Type': 'application/json',
-                            'Accept': 'application/json'
-                        },
-                        body: JSON.stringify({ color: finalColor })
-                    });
-                } catch (err) {
-                    console.error('Failed to update event color:', err);
-                }
-            }
-        };
-
-        if (submitBtn) {
-            submitBtn.addEventListener('click', triggerSaveColor, { capture: true });
-        }
-        form.addEventListener('submit', triggerSaveColor, { capture: true });
+        // The React form sends the picked colour itself (#custom-event-selected-color-val).
+        form.addEventListener('submit', () => {
+            const event = state.events.get(currentEvent.id);
+            if (!event) return;
+            event.color = hiddenVal.value || null;
+            reconcileEventRows();
+        }, { capture: true });
     }
 
     // Settings → Events tab: the inline "Add New Event" / "Editing Event" form (inputs #event-name,
-    // no <form>, plain "Add/Update Event" button). Adds the same presets + custom picker. An edit
-    // saves through PUT /events/:id/color; a new event's color waits in sessionStorage until the
-    // next poll shows the event (same as new bosses). Admin only; only adds a node, never moves rows.
+    // no <form>). Adds the same presets + custom picker. The input carries the ID and saved colour of
+    // the event being edited, and React sends #settings-event-color-val with the event
+    // (scripts/patch-dashboard-colors-and-polling.js). Admin only; only adds a node, never moves rows.
     function attachEventColorPickerToSettingsEvents() {
         if (!state.isAdmin) return;
         const nameInput = document.getElementById('event-name');
@@ -2935,13 +2788,8 @@ function ensureDownloadAppButton() {
 
         const isTh = getLanguage() === 'th';
         const placeholder = isTh ? 'ชื่อกิจกรรม' : 'Event Name';
-        const editing = /update|บันทึก|แก้ไข/i.test(saveBtn.textContent || '');
+        const key = nameInput.dataset.eventId || 'new';
         let picker = block.querySelector(':scope > .settings-event-color-picker');
-        const originalName = picker ? picker.dataset.originalName : nameInput.value.trim();
-        const currentEvent = editing
-            ? Array.from(state.events.values()).find(e => (e.name || '').toLowerCase() === originalName.toLowerCase()) || null
-            : null;
-        const key = editing ? 'edit:' + (currentEvent?.id ?? originalName) : 'new';
         if (picker && picker.dataset.key === key) {
             const preview = picker.querySelector('.sec-preview');
             const text = nameInput.value.trim() || placeholder;
@@ -2950,12 +2798,10 @@ function ensureDownloadAppButton() {
         }
         if (picker) picker.remove();
 
-        const startColor = (currentEvent?.color && /^#[0-9a-f]{6}$/i.test(currentEvent.color)) ? currentEvent.color.toLowerCase() : '';
-        let chosen = startColor;
+        let chosen = /^#[0-9a-f]{6}$/i.test(nameInput.dataset.color) ? nameInput.dataset.color.toLowerCase() : '';
         picker = document.createElement('div');
         picker.className = 'settings-event-color-picker';
         picker.dataset.key = key;
-        picker.dataset.originalName = editing ? originalName : '';
         picker.style.cssText = 'display:flex;flex-direction:column;gap:6px;padding:6px 0';
         const head = document.createElement('div');
         head.style.cssText = 'display:flex;align-items:center;justify-content:space-between;font-size:11px;color:rgba(255,255,255,.55)';
@@ -2968,6 +2814,10 @@ function ensureDownloadAppButton() {
         const row = document.createElement('div');
         row.style.cssText = 'display:flex;flex-wrap:wrap;gap:5px;align-items:center';
         const swatches = [];
+        const value = document.createElement('input');
+        value.type = 'hidden';
+        value.id = 'settings-event-color-val';
+        value.dataset.for = key;
         const custom = document.createElement('input');
         custom.type = 'color';
         custom.setAttribute('aria-label', isTh ? 'เลือกสีเอง' : 'Custom color');
@@ -2976,6 +2826,7 @@ function ensureDownloadAppButton() {
             preview.style.cssText = 'font-weight:700;font-size:12px;color:' + (chosen || '#38bdf8') + ';' + (chosen ? 'text-shadow:0 0 10px ' + chosen + '99' : '');
             for (const s of swatches) s.style.outline = (s.dataset.color || '') === chosen ? '2px solid #fff' : 'none';
             custom.value = chosen || '#38bdf8';
+            value.value = chosen;
         };
         for (const p of PRESET_BOSS_COLORS) {
             const b = document.createElement('button');
@@ -2991,26 +2842,9 @@ function ensureDownloadAppButton() {
         }
         custom.addEventListener('input', () => { chosen = custom.value.toLowerCase(); paint(); });
         row.appendChild(custom);
-        picker.append(head, row);
+        picker.append(head, row, value);
         paint();
         block.insertBefore(picker, actionRow);
-
-        saveBtn.addEventListener('click', () => {
-            if (!picker.isConnected) return;
-            if (editing && currentEvent?.id) {
-                if ((currentEvent.color || '') === chosen) return;
-                currentEvent.color = chosen || null;
-                reconcileEventRows();
-                fetch('/events/' + currentEvent.id + '/color', {
-                    method: 'PUT',
-                    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
-                    body: JSON.stringify({ color: chosen || null })
-                }).catch(() => {});
-            } else if (!editing && chosen) {
-                const newName = nameInput.value.trim();
-                if (newName) sessionStorage.setItem('pending_new_event_color_' + newName.toLowerCase(), chosen);
-            }
-        }, { capture: true });
     }
 
     let invasionColorSyncTimeout = null;
@@ -3234,14 +3068,31 @@ function ensureDownloadAppButton() {
         playSound(path);
     }
 
+    // The cycle a boss is in now, by the server's own rules (calculateBossAutoAdvance in
+    // server/db.js). A page in the background gets no new list while nobody marks a kill.
+    const NOW_WINDOW_MS = 5 * 60 * 1000;
+    function currentCycle(boss, now) {
+        if (boss.kind === 'rift') return window.RiftSchedule.projectRift(boss, now);
+        const spawnAt = Date.parse(boss.next_spawn);
+        const cycle = Number(boss.interval) * 60000;
+        if (boss.pinned_alive || !(cycle > 0) || !(now >= spawnAt + NOW_WINDOW_MS)) return boss;
+        const passed = Math.floor((now - spawnAt - NOW_WINDOW_MS) / cycle) + 1;
+        return { ...boss, next_spawn: new Date(spawnAt + passed * cycle).toISOString() };
+    }
+
     function checkScheduledAlerts() {
         const now = Date.now() + state.serverOffset;
         const threshold = Number(setting('alertBeforeMinutes', 1)) * 60000;
         const globallyMuted = setting('muted', false) === true;
         if (globallyMuted) return;
 
+        // The list holds only today's events, so a page in the background reads it after midnight.
+        const thaiDay = new Date(now + 7 * 60 * 60 * 1000).toISOString().slice(0, 10);
+        if (state.thaiDay && state.thaiDay !== thaiDay) refreshHiddenPage();
+        state.thaiDay = thaiDay;
+
         const items = [
-            ...Array.from(state.bosses.values()).map(item => ({ item, kind: 'boss' })),
+            ...Array.from(state.bosses.values()).map(boss => ({ item: currentCycle(boss, now), kind: 'boss' })),
             ...Array.from(state.events.values()).map(item => ({ item, kind: 'event' }))
         ];
         const isFirstScan = !state.initialAlertScanDone;
@@ -3396,10 +3247,9 @@ function ensureDownloadAppButton() {
         const unlockOnFirstInteraction = () => unlockAudio();
         document.addEventListener('pointerdown', unlockOnFirstInteraction, { once: true, passive: true });
         document.addEventListener('keydown', unlockOnFirstInteraction, { once: true });
-        connectStream();
+        startLiveLine();
         checkScheduledAlerts();
         setInterval(checkScheduledAlerts, 1000);
-        setInterval(pollLiveEventFallback, 5000);
         setInterval(reconcileBossRows, 1000);
         window.addEventListener('offline', () => updateStatus(t('offline_notice')));
         window.addEventListener('online', () => updateStatus());
